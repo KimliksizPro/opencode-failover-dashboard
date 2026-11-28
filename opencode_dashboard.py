@@ -1,0 +1,2111 @@
+import os
+import re
+import json
+import sys
+import time
+import base64
+import socket
+import sqlite3
+import threading
+import subprocess
+import webbrowser
+import http.server
+import socketserver
+import urllib.request
+import urllib.error
+from datetime import datetime
+from html import escape as _html_escape
+
+
+def esc(value):
+    """HTML'e basilan dinamik metinleri kacir (sohbet basligi, hata metni vb.)."""
+    return _html_escape(str(value if value is not None else ""), quote=True)
+
+PORT = 8089
+# Guvenli varsayilan: sadece bu bilgisayar. Telefon/LAN erisimi icin --lan.
+HOST = os.environ.get("DASHBOARD_HOST", "").strip() or ("0.0.0.0" if "--lan" in sys.argv else "127.0.0.1")
+STATE_FILE = "test_state.json"
+def _find_cli():
+    # Sirali arama: OPENCODE_CLI env > OpenCode masaustu kurulumu > PATH.
+    env = os.environ.get("OPENCODE_CLI", "").strip()
+    if env and os.path.exists(env):
+        return env
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local:
+        cand = os.path.join(local, "Programs", "ai.opencode.desktop", "resources", "opencode-cli.exe")
+        if os.path.exists(cand):
+            return cand
+    return "opencode-cli"
+
+
+CLI = _find_cli()
+DRAFTS_DB = os.path.join(os.environ.get("APPDATA", ""), "ai.opencode.desktop", "drafts.sqlite")
+MEDIA_POLL_SECONDS = 1.0
+SERVICE_JSON = os.path.join(os.environ.get("USERPROFILE", ""), ".config", "opencode", "service.json")
+DB = os.path.join(os.environ.get("USERPROFILE", ""), ".local", "share", "opencode", "opencode.db")
+PROBE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.environ.get("TEMP", "")), "Temp", "opencode", "probe")
+TEST_TEXT = "selamün aleyküm sen kimsin"
+POLL_TIMEOUT = 30
+WATCH_INTERVAL = 8
+MAX_SESSIONS = 25
+FAILURE_CACHE_SECONDS = 5 * 60
+QUOTA_CACHE_SECONDS = 30 * 60
+COOLDOWN_SECONDS = 15
+
+# Saglayici gorunen adlari kodda tutulmaz; her kurulum kendi
+# OpenCode ayarindan (/api/provider) okur. Boylece yayina kisisel veri gitmez.
+
+# Kodlama / vibecoding odakli tahmini kalite puanlari (0-100).
+# Benchmark (HumanEval, MMLU, GSM8K) ve LM Arena egilimlerinden turetilmistir.
+MODEL_SCORES = {
+    "deepseek-v4.1-flash-free": 94,
+    "ds-free": 90,
+    "iceman-free": 86,
+    "big-pickle": 83,
+    "hy4-flash-free": 81,
+    "tidepool-alpha-free": 79,
+    "longcat-2.5-free": 76,
+    "nemotron-3.5-super-vl-free": 73,
+    "beam-free": 71,
+    "mimo-v2.6-flash-free": 68,
+    "nemotron-3.5-lightning-free": 65,
+    "flint-40b-free": 60,
+    "jev-1.13-free": 56,
+}
+MODEL_SCORE_NOTE = ("Puanlar kodlama/vibecoding odakli tahmini kalite puanidir "
+                    "(HumanEval, MMLU, GSM8K ve LM Arena egilimleri).")
+
+# Ayni model birden fazla saglayicida varsa once ucretsiz olan denenir.
+
+BASE_URL = None
+PASSWORD = None
+finish_signal = False
+stop_flag = threading.Event()
+operation_lock = threading.Lock()
+prewarm_lock = threading.Lock()
+last_prewarm_at = 0
+
+state = {
+    "running": False,
+    "done": 0,
+    "total": 0,
+    "current": "",
+    "current_key": "",
+    "results": {},
+    "winner": "",
+    "started": "",
+    "finished": "",
+    "note": "",
+    "watch_enabled": True,
+    "primary_sid": "",
+    "watch_model": "",
+    "watch_last_check": "",
+    "watch_error": "",
+    "cooldown_until": 0,
+    "failovers": [],
+    "session_baselines": {},
+    "handled_errors": {},
+    "tab_ping": 0,
+    "model_order": [],
+    "buffer_key": "",
+    "buffer_ready_at": "",
+    "pending_retry": {},
+    "media_switch": {},
+}
+state_lock = threading.Lock()
+last_tab_ping = 0
+_last_ping_save = 0
+
+# Ayni anda tek bir dashboard sekmesi "aktif" olur; digerleri eski sayilir.
+TAB_TTL = 25
+tabs_lock = threading.Lock()
+tabs = {}
+active_tab = None
+
+
+def register_ping(tid):
+    """Sekme kalp atisi. Ilk gelen yeni sekme aktif olur, eskiler pasiflesir."""
+    global active_tab, last_tab_ping, _last_ping_save
+    now = time.time()
+    tid = (tid or "")[:80]
+    with tabs_lock:
+        for k, v in list(tabs.items()):
+            if now - v > TAB_TTL:
+                tabs.pop(k, None)
+        if not tid:
+            return {"active": True, "peers": len(tabs)}
+        if tid not in tabs:
+            active_tab = tid
+        tabs[tid] = now
+        active = (active_tab == tid)
+        peers = max(0, len(tabs) - 1)
+    was_zero = state.get("tab_ping", 0) == 0
+    last_tab_ping = now
+    with state_lock:
+        state["tab_ping"] = int(now)
+        if was_zero or now - _last_ping_save > 5:
+            _last_ping_save = now
+            save_state()
+    return {"active": active, "peers": peers}
+
+
+# --------------------------------------------------------------------------
+# OpenCode server connection
+# --------------------------------------------------------------------------
+
+def discover_base():
+    global BASE_URL
+    if BASE_URL:
+        return BASE_URL
+    try:
+        out = subprocess.run([CLI, "service", "status"], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"https?://127\.0\.0\.1:\d+", out)
+        BASE_URL = m.group(0) if m else "http://127.0.0.1:28894"
+    except Exception:
+        BASE_URL = "http://127.0.0.1:28894"
+    return BASE_URL
+
+
+def get_password():
+    global PASSWORD
+    if PASSWORD:
+        return PASSWORD
+    try:
+        with open(SERVICE_JSON, "r", encoding="utf-8") as f:
+            PASSWORD = json.load(f).get("password", "")
+    except Exception:
+        PASSWORD = ""
+    return PASSWORD
+
+
+class ApiError(Exception):
+    def __init__(self, status, body):
+        self.status = status
+        self.body = body
+        super().__init__(f"HTTP {status}: {body[:200]}")
+
+
+def api(method, path, body=None, timeout=20, _retry=True):
+    global PASSWORD
+    headers = {
+        "Authorization": "Basic " + base64.b64encode(("opencode:" + get_password()).encode()).decode(),
+        "Content-Type": "application/json",
+    }
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(discover_base() + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "ignore")
+        if e.code == 401 and _retry:
+            PASSWORD = None
+            return api(method, path, body, timeout, False)
+        raise ApiError(e.code, raw)
+    except urllib.error.URLError as e:
+        raise ApiError(0, str(e.reason))
+
+
+_PROVIDER_LABELS = {}
+_PROVIDER_LABELS_AT = 0.0
+
+
+def provider_label(pid):
+    """Saglayici adini kullanicinin kendi OpenCode kurulumundan okur (5 dk cache)."""
+    global _PROVIDER_LABELS_AT
+    pid = str(pid or "")
+    if not pid:
+        return pid
+    if not _PROVIDER_LABELS or time.time() - _PROVIDER_LABELS_AT > 300:
+        try:
+            data = api("GET", "/api/provider", timeout=5).get("data") or []
+            labels = {}
+            for p in data:
+                if isinstance(p, dict) and p.get("id"):
+                    labels[str(p["id"])] = str(p.get("name") or p["id"])
+            if labels:
+                _PROVIDER_LABELS.clear()
+                _PROVIDER_LABELS.update(labels)
+        except Exception:
+            pass
+        _PROVIDER_LABELS_AT = time.time()
+    return _PROVIDER_LABELS.get(pid, pid)
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def stamp():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def fmt_ms(ms):
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000).strftime("%d.%m %H:%M")
+    except Exception:
+        return "—"
+
+
+def chronological(msgs):
+    """OpenCode /message listesi EN YENİDEN ESKİYE doğru gelir.
+
+    'Son mesaj' seçerken hep bunu kullan; aksi halde en eski kullanıcı mesajı
+    'son mesaj' sanılıp tekrar gönderilir.
+    """
+    return sorted(msgs or [], key=lambda m: (m.get("time") or {}).get("created", 0))
+
+
+def mkey(model):
+    return f"{model.get('providerID')}::{model.get('id')}"
+
+
+def refkey(ref):
+    return f"{ref.get('providerID')}::{ref.get('id')}"
+
+
+def score_for(model):
+    """Modelin kodlama kalite puani (0-100). Bilinmeyen model icin 50."""
+    return MODEL_SCORES.get(model.get("id", ""), 50)
+
+
+def is_free(model):
+    costs = model.get("cost") or []
+    if not costs:
+        return True
+    return all((c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in costs)
+
+
+def supports_media(model):
+    """Model medya (resim/ses/video) girdisi destekliyor mu?"""
+    try:
+        inputs = (model.get("capabilities") or {}).get("input") or []
+        return any(i and i != "text" for i in inputs)
+    except Exception:
+        return False
+
+
+def provider_rank(model):
+    # Ucretsiz saglayici once, sonra saglayici kimligine gore sabit sira.
+    return (0 if is_free(model) else 1, str(model.get("providerID", "")))
+
+
+def dedupe_models(models):
+    """Ayni modeli tek satirda goster: en iyi saglayiciyi sec."""
+    best = {}
+    for m in models:
+        mid = m.get("id", "")
+        cur = best.get(mid)
+        if cur is None or provider_rank(m) < provider_rank(cur):
+            best[mid] = m
+    return list(best.values())
+
+
+# --------------------------------------------------------------------------
+# State
+# --------------------------------------------------------------------------
+
+def save_state():
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print("kayit hatasi:", e)
+
+
+def load_state():
+    if not os.path.exists(STATE_FILE):
+        return
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        for k in ["results", "winner", "finished", "watch_enabled", "primary_sid", "watch_model",
+                  "watch_last_check", "cooldown_until", "failovers", "session_baselines",
+                  "handled_errors", "tab_ping", "model_order", "buffer_key", "buffer_ready_at",
+                  "pending_retry", "media_switch"]:
+            if k in d:
+                state[k] = d[k]
+    except Exception as e:
+        print("okuma hatasi:", e)
+
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+def get_models():
+    data = api("GET", "/api/model", timeout=20).get("data") or []
+    return [m for m in data if m.get("enabled", True)]
+
+
+def fetch_sessions(limit=MAX_SESSIONS):
+    """Return (all top-level sessions, most-recently-updated slice)."""
+    data = api("GET", "/api/session", timeout=20).get("data") or []
+    data = [s for s in data if not s.get("parentID") and not (s.get("time") or {}).get("archived")]
+    by_updated = sorted(data, key=lambda s: (s.get("time") or {}).get("updated", 0), reverse=True)
+    return data, by_updated[:limit]
+
+
+def primary_from_sessions(sessions):
+    """Kullanicinin uygulamada acik tuttugu sohbet: en son goruntulenen (viewed)."""
+    if not sessions:
+        return None
+    viewed = [s for s in sessions if (s.get("time") or {}).get("viewed")]
+    if viewed:
+        return max(viewed, key=lambda s: (s.get("time") or {}).get("viewed") or 0)
+    return max(sessions, key=lambda s: (s.get("time") or {}).get("updated") or 0)
+
+
+def get_primary_session():
+    try:
+        sessions, _ = fetch_sessions()
+        s = primary_from_sessions(sessions)
+        return s["id"] if s else None
+    except Exception:
+        return None
+
+
+def current_model(sid):
+    try:
+        return api("GET", f"/api/session/{sid}", timeout=10).get("data", {}).get("model") or {}
+    except Exception:
+        return {}
+
+
+def make_temp_session(sid=None):
+    # Bos bir dizinde acilir: proje talimatlari yuklenmedigi icin test ~40 kat az token yer.
+    os.makedirs(PROBE_DIR, exist_ok=True)
+    return api("POST", "/api/session",
+               {"title": "dashboard-test", "location": {"directory": PROBE_DIR}}, timeout=15)["data"]["id"]
+
+
+def drop_session(sid):
+    try:
+        api("DELETE", f"/api/session/{sid}", timeout=10)
+    except Exception:
+        pass
+
+
+def is_failure(msg):
+    """Herhangi bir gercek hata (kota, kimlik, model yok, sunucu...). Iptal haric."""
+    if msg.get("type") not in ("assistant", "idle", "system"):
+        return False
+    err = msg.get("error") or {}
+    if not err:
+        # OpenCode bazen hatayi assistant metni olarak verir (error alani bos).
+        txt = msg_error_text(msg)
+        return any(k in txt for k in STRONG_ERROR_MARKERS)
+    typ = str(err.get("type", "")).lower()
+    text = str(err.get("message", "")).lower()
+    if "aborted" in typ or "interrupt" in text:
+        return False
+    return True
+
+
+def is_quota_error(msg):
+    if msg.get("type") not in ("assistant", "idle", "system"):
+        return False
+    err = msg.get("error") or {}
+    typ = str(err.get("type", "")).lower()
+    status = err.get("status")
+    text = str(err.get("message", "")).lower()
+    if not err:
+        txt = msg_error_text(msg)
+        return any(k in txt for k in STRONG_ERROR_MARKERS)
+    if "quota" in typ or "rate" in typ or "free-limit" in typ or "free_limit" in typ or status in (402, 429):
+        return True
+    return any(k in text for k in [
+        "quota", "rate limit", "limit exceeded", "insufficient credit", "more credit", "kota",
+        "free usage limit", "usage limit reached", "limit reached", "free limit",
+    ])
+
+
+def extract_reset(retry_ms, text):
+    if retry_ms:
+        try:
+            v = int(retry_ms)
+            return f"{v / 1000:.0f} saniye içinde sıfırlanacak" if v >= 1000 else f"{v} ms içinde sıfırlanacak"
+        except Exception:
+            pass
+    m = re.search(
+        r'(?:retry[- ]?after|reset(?:sAt|At)?|sıfırlanma)["\':= ]{0,8}'
+        r'([0-9]{1,6}\s*(?:ms|s|sn|saniye|dakika|saat|gün|second|minute|hour|day)?)',
+        text or "", re.I)
+    return m.group(0)[-70:] if m else ""
+
+
+def explain_error(err, assistant=None):
+    err = err or {}
+    typ = str(err.get("type", "")).lower()
+    msg = str(err.get("message", "") or "")
+    status = err.get("status")
+    body = str((err.get("response") or {}).get("body", "") or "")
+    full = (typ + " " + msg + " " + body).lower()
+    reset = extract_reset(err.get("retryAfterMs"), body + " " + msg)
+    if not status:
+        mh = re.search(r"http\s*(\d{3})", full)
+        if mh:
+            status = int(mh.group(1))
+
+    if not msg and assistant:
+        for part in assistant.get("content", []) or []:
+            if part.get("type") == "text":
+                msg = str(part.get("text", ""))[:250]
+                break
+
+    if "quota" in typ or "rate" in typ or "free-limit" in typ or "free_limit" in typ or status in (402, 429) or any(
+            k in full for k in ["quota", "rate limit", "insufficient credit", "more credit", "limit exceeded", "kota",
+                                 "free usage limit", "usage limit reached", "limit reached", "free limit"]):
+        if status == 429 or "rate" in typ:
+            return "quota", "🔴 İstek limiti (rate limit)", msg or "Çok fazla istek gönderildi.", reset
+        return "quota", "🔴 Kota doldu", msg or "Bu modelin kotası veya kontörü tükendi.", reset
+    if status == 401 or any(k in full for k in ["api key", "unauthorized", "invalid key", "authentication"]):
+        return "auth", "🔴 API anahtarı geçersiz", msg or "Kimlik doğrulama başarısız.", reset
+    if status == 403 or any(k in full for k in ["forbidden", "access denied", "permission"]):
+        return "auth", "🔴 Erişim reddedildi", msg or "Bu modele erişim izni yok.", reset
+    if status == 404 or any(k in full for k in ["model not found", "unknown model", "does not exist"]):
+        return "model", "🔴 Model bulunamadı", msg or "Model sağlayıcıda bulunamadı.", reset
+    if status and status >= 500:
+        return "server", "🔴 Sunucu hatası", msg or f"Sağlayıcı HTTP {status} döndürdü.", reset
+    if "aborted" in typ or "interrupt" in full:
+        return "aborted", "⚪ İşlem durduruldu", msg or "Test kullanıcı tarafından durduruldu.", reset
+    if "timeout" in full or "etimedout" in full:
+        return "timeout", "🔴 Zaman aşımı", msg or "Model zamanında yanıt vermedi.", reset
+    return "other", "🔴 Hata", (msg or "Bilinmeyen bir hata oluştu.")[:250], reset
+
+
+def make_result(model, kind, label, detail, reset=""):
+    return {
+        "key": mkey(model),
+        "name": model.get("name", model.get("id", "")),
+        "provider": model.get("providerID", ""),
+        "kind": kind,
+        "label": label,
+        "detail": detail,
+        "reset": reset,
+        "tested": stamp(),
+    }
+
+
+def latest_error_created(msgs):
+    best = 0
+    for m in msgs or []:
+        if is_failure(m):
+            best = max(best, (m.get("time") or {}).get("created", 0))
+    return best
+
+
+def recent_failure(key):
+    r = state["results"].get(key)
+    if not r or r.get("kind") == "ok":
+        return False
+    try:
+        t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
+        if r.get("kind") == "quota":
+            # Kota dolan model ayni gun icinde tekrar denenmesin.
+            return t.date() == datetime.now().date()
+        age = (datetime.now() - t).total_seconds()
+        return age < FAILURE_CACHE_SECONDS
+    except Exception:
+        return False
+
+
+def order_ids():
+    """Kaydedilmis siralamayi model kimliklerine cevir (eski 'saglayici::model' kayitlariyla uyumlu)."""
+    ids = []
+    for k in state.get("model_order") or []:
+        mid = str(k).split("::", 1)[-1] if "::" in str(k) else str(k)
+        if mid and mid not in ids:
+            ids.append(mid)
+    return ids
+
+
+def ordered_models(models):
+    """Modelleri sadece modele gore sirala. Saglayici siralama olcutu degildir.
+
+    Ayni modelin farkli saglayicilari yan yana durur; once tercih edilen saglayici gelir.
+    Siralama kaydi yoksa kalite puani (yuksek -> dusuk) kullanilir.
+    """
+    ids = order_ids()
+    if not ids:
+        return sorted(models, key=lambda m: (-score_for(m), provider_rank(m), m.get("id", "")))
+    rank = {mid: i for i, mid in enumerate(ids)}
+    known = [m for m in models if m.get("id", "") in rank]
+    unknown = [m for m in models if m.get("id", "") not in rank]
+    known.sort(key=lambda m: (rank.get(m.get("id", ""), 9999), provider_rank(m)))
+    unknown.sort(key=lambda m: (-score_for(m), provider_rank(m), m.get("id", "")))
+    return known + unknown
+
+
+def candidates_for(models, ref, need_media=False):
+    """Tercih siralamasina gore, mevcut model haric tum modelleri sirala.
+
+    need_media=True ise medya (resim/ses/video) desteklemeyen modeller elenir;
+    siralama yine dashboard listesindeki 1. siradan son siraya dogrudur.
+    """
+    ordered = ordered_models(models)
+    current_key = refkey(ref)
+    out = [m for m in ordered if mkey(m) != current_key]
+    if need_media:
+        out = [m for m in out if supports_media(m)]
+    return out
+
+
+# --------------------------------------------------------------------------
+# Test a model in a throwaway session (minimum tokens, real chat untouched)
+# --------------------------------------------------------------------------
+
+def test_model(model, sid):
+    key = mkey(model)
+    ref = {"id": model["id"], "providerID": model["providerID"]}
+    with state_lock:
+        state["current"] = model.get("name", model["id"])
+        state["current_key"] = key
+
+    try:
+        api("POST", f"/api/session/{sid}/model", {"model": ref}, timeout=15)
+    except Exception as e:
+        return make_result(model, "other", "🔴 Modele geçilemedi", str(e)[:200])
+
+    try:
+        before = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+    except Exception:
+        before = []
+    idle_before = max([m.get("time", {}).get("created", 0) for m in before if m.get("type") == "idle"], default=0)
+
+    try:
+        resp = api("POST", f"/api/session/{sid}/prompt", {"text": TEST_TEXT}, timeout=20)
+        start = ((resp.get("data") or {}).get("time") or {}).get("created") or now_ms()
+    except ApiError as e:
+        try:
+            err = json.loads(e.body).get("error", {})
+        except Exception:
+            err = {"message": e.body, "status": e.status}
+        kind, label, detail, reset = explain_error(err)
+        return make_result(model, kind, label, detail, reset)
+    except Exception as e:
+        return make_result(model, "other", "🔴 Mesaj gönderilemedi", str(e)[:200])
+
+    deadline = time.time() + POLL_TIMEOUT
+    last_assistant = None
+    while time.time() < deadline:
+        if stop_flag.is_set():
+            return make_result(model, "aborted", "⚪ İşlem durduruldu", "Test kullanıcı tarafından durduruldu.")
+        try:
+            msgs = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+        except Exception as e:
+            return make_result(model, "other", "🔴 Yanıt okunamadı", str(e)[:200])
+
+        fresh = chronological([m for m in msgs if (m.get("time") or {}).get("created", 0) > idle_before])
+        assistants = [m for m in fresh if m.get("type") == "assistant"]
+        if assistants:
+            last_assistant = assistants[-1]
+        idles = [m for m in fresh if m.get("type") == "idle"
+                 and (m.get("time") or {}).get("created", 0) >= start - 1500]
+
+        if idles:
+            idle = idles[-1]
+            err = idle.get("error") or (last_assistant or {}).get("error")
+            outcome = idle.get("outcome", "")
+            if err or outcome == "failed":
+                kind, label, detail, reset = explain_error(err, last_assistant)
+                return make_result(model, kind, label, detail, reset)
+            if outcome == "interrupted":
+                return make_result(model, "aborted", "⚪ İşlem durduruldu", "Yanıt üretimi kesildi.")
+            tokens = (last_assistant or {}).get("tokens") or {}
+            detail = f"Yanıt verdi — {tokens.get('input', 0)} giriş + {tokens.get('output', 0)} çıkış token"
+            cached = (tokens.get("cache") or {}).get("read", 0)
+            if cached:
+                detail += f", {cached} önbellek"
+            return make_result(model, "ok", "✅ Çalışıyor (limit var)", detail)
+
+        time.sleep(1)
+
+    return make_result(model, "timeout", "🔴 Zaman aşımı", f"{POLL_TIMEOUT} saniye içinde yanıt gelmedi.")
+
+
+def finish_run(note):
+    global finish_signal
+    with state_lock:
+        state["running"] = False
+        state["current"] = ""
+        state["current_key"] = ""
+        state["finished"] = stamp()
+        state["note"] = note
+        save_state()
+    finish_signal = True
+
+
+# --------------------------------------------------------------------------
+# Failover: test the next models in a throwaway session, switch the target chat
+# --------------------------------------------------------------------------
+
+def apply_model(sid, model):
+    """Secili modeli sohbete uygula; gerekiyorsa varyantlari sirayla dene."""
+    base = {"id": model["id"], "providerID": model["providerID"]}
+    variants = [None] + [v.get("id") for v in (model.get("variants") or []) if v.get("id")]
+    for variant in variants:
+        ref = dict(base)
+        if variant:
+            ref["variant"] = variant
+        try:
+            api("POST", f"/api/session/{sid}/model", {"model": ref}, timeout=15)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def draft_media_sessions():
+    """Gonderilmemis taslakta medya eki olan oturumlari bulur (drafts.sqlite).
+
+    OpenCode taslagi ve ekleri mesaj gonderilmeden once burada tutar.
+    """
+    path = DRAFTS_DB
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        try:
+            rows = con.execute(
+                "select key, value from document where key like '%:session:%:prompt'"
+            ).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return {}
+    out = {}
+    for key, value in rows:
+        try:
+            sid = str(key).split(":session:", 1)[1].split(":prompt", 1)[0]
+            if not sid.startswith("ses_"):
+                continue
+            data = json.loads(value)
+            media = []
+            for part in data.get("prompt") or []:
+                if not isinstance(part, dict):
+                    continue
+                mime = str(part.get("mime") or "")
+                if part.get("type") == "image" or mime.startswith(("image/", "audio/", "video/")):
+                    media.append(str(part.get("filename") or part.get("id") or mime or "medya"))
+            if media:
+                out[sid] = media
+        except Exception:
+            continue
+    return out
+
+
+def auto_media_model():
+    """Taslakta medya varsa, mesaj GONDERILMEDEN once medya destekleyen modeli secer.
+
+    Medya desteklemeyen modeller hata vermiyor; "goremiyorum" deyip token harcamaya
+    devam ediyor. Bu yuzden secim taslak asamasinda yapilir. Gonderimi kullanici yapar.
+    """
+    drafts = draft_media_sessions()
+    if not drafts or state.get("running"):
+        return
+    try:
+        models = get_models()
+    except Exception:
+        return
+    if not models:
+        return
+    for sid, names in drafts.items():
+        # Ayni taslak icin ikinci kez HTTP istegi atma.
+        sig = sid + "|" + ",".join(sorted(names))
+        prev = state.get("media_switch") or {}
+        if prev.get("sig") == sig and prev.get("to"):
+            continue
+        ref = current_model(sid)
+        if not ref.get("id"):
+            continue
+        cur = next((m for m in models if mkey(m) == refkey(ref)), None)
+        if cur and supports_media(cur):
+            continue
+        cands = candidates_for(models, ref, need_media=True)
+        fresh = [m for m in cands if not recent_failure(mkey(m))]
+        cands = fresh or cands
+        if not cands:
+            continue
+        winner = cands[0]
+        if not apply_model(sid, winner):
+            continue
+        with state_lock:
+            state["media_switch"] = {
+                "sid": sid, "sig": sig, "to": mkey(winner), "time": stamp(),
+            }
+            save_state()
+
+
+def get_last_user_text(sid):
+    """Sohbetin son kullanici mesajinin metnini döndür."""
+    try:
+        msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or [])
+        user_msgs = [m for m in msgs if m.get("type") == "user"]
+        if not user_msgs:
+            return ""
+        last = user_msgs[-1]
+        return str(last.get("text", "") or "").strip()
+    except Exception:
+        return ""
+
+
+def user_files(sid, created):
+    """Belirli bir kullanici mesajinin dosyalarini (medya) dondurur.
+
+    Resim/foto gibi ekler mesaj listesinde ayri bir 'user' kaydi olarak
+    'files' alaniyla gelir. Metin mesajindan hemen sonra olusturulurlar;
+    bu yuzden created zamanina en yakin sonraki files'li kayit alınır.
+    """
+    try:
+        msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or [])
+        # 1) Ayni created zamanina sahip files'li kayit
+        same = [m for m in msgs
+                if m.get("type") == "user" and m.get("files")
+                and (m.get("time") or {}).get("created", 0) == created]
+        if same:
+            return same[-1].get("files") or []
+        # 2) Metinden sonraki en yakin files'li kayit (5 sn pencere)
+        after = [m for m in msgs
+                 if m.get("type") == "user" and m.get("files")
+                 and 0 <= (m.get("time") or {}).get("created", 0) - created <= 5000]
+        if after:
+            return after[-1].get("files") or []
+    except Exception:
+        pass
+    return []
+
+
+STRONG_ERROR_MARKERS = (
+    "free usage limit reached", "usage limit reached", "limit reached",
+    "rate limit exceeded", "provider.free-limit", "invalid or missing api key",
+)
+
+FAIL_TEXT_MARKERS = STRONG_ERROR_MARKERS + (
+    "free usage limit", "free limit", "quota", "rate limit", "api key",
+    "model not found", "insufficient",
+)
+
+
+def msg_error_text(msg):
+    """Mesajin hata metnini (varsa) dondurur."""
+    err = msg.get("error") or {}
+    parts = [str(err.get("message", "") or ""), str(err.get("type", "") or "")]
+    body = err.get("response") or {}
+    if isinstance(body, dict):
+        parts.append(str(body.get("body", "") or ""))
+    for part in (msg.get("content") or []):
+        if isinstance(part, dict) and part.get("type") == "text":
+            parts.append(str(part.get("text", "") or ""))
+    return " ".join(parts).lower()
+
+
+def last_turn_needs_retry(sid):
+    """Gercekten son gonderilen kullanici mesajini bul; yarim/yanitsiz/hataliysa dondur.
+
+    OpenCode mesaj listesi ters kronolojik geldigi once chronological() ile duzeltiyoruz.
+    Tamamlanmis, basarili yanitlanmis mesaj icin (None, "") dondurur.
+    """
+    try:
+        msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or [])
+        user_msgs = [m for m in msgs if m.get("type") == "user"]
+        if not user_msgs:
+            return None, ""
+        last_user = user_msgs[-1]  # artik GERCEKTEN en yeni kullanici mesaji
+        user_created = (last_user.get("time") or {}).get("created", 0)
+        user_text = str(last_user.get("text", "") or "").strip()
+        if not user_text:
+            return None, ""
+
+        # Bu kullanici mesajindan SONRA gelen olaylar
+        after = [(m.get("time") or {}).get("created", 0) > user_created for m in msgs]
+        after_msgs = [m for m, ok in zip(msgs, after) if ok]
+
+        asst_after = [m for m in after_msgs if m.get("type") == "assistant"]
+        idle_after = [m for m in after_msgs if m.get("type") == "idle"]
+
+        # 1) Son mesajdan sonra GERCEK model hatasi var mi? -> yeniden gonder.
+        #    compaction / system / model-switched / interrupt sistem olaylarini sayma.
+        for m in after_msgs:
+            if m.get("type") not in ("assistant", "idle"):
+                continue
+            err = m.get("error") or {}
+            if err and str(err.get("message") or "").strip():
+                return user_created, user_text
+            if m.get("outcome") == "failed":
+                return user_created, user_text
+            txt = msg_error_text(m)
+            if txt and any(marker in txt for marker in FAIL_TEXT_MARKERS):
+                return user_created, user_text
+
+        # 2) Hic assistant yaniti / basarili idle yoksa -> sunucuya ulasmamis/yanitsiz
+        if not asst_after and not any(m.get("outcome") == "succeeded" for m in idle_after):
+            return user_created, user_text
+
+        # 3) Basarili idle + assistant varsa -> tamamlandi, bosuna tekrar gonderme
+        if any(m.get("outcome") == "succeeded" for m in idle_after):
+            return None, ""
+
+        # 4) Assistant var ama idle yok -> hala uretiliyor olabilir, dokunma
+        if asst_after:
+            return None, ""
+
+        return None, ""
+    except Exception:
+        return None, ""
+
+
+def capture_pending_retry(sid, err_created=0):
+    """Hata TESPIT EDILDIGI ANDA son kullanici mesajini yakala.
+
+    Revert islemi basarisiz mesaji silebildigi icin, sonradan mesaj listesinden
+    'son mesaj' aramak yanlis/ tamamlanmis eski mesaji bulur. Bu yuzden metni
+    hata aninda kaydedip failover'da onu kullaniriz.
+    """
+    try:
+        msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or [])
+        users = [m for m in msgs if m.get("type") == "user"]
+        if not users:
+            return None
+        cand = None
+        if err_created:
+            prior = [m for m in users if (m.get("time") or {}).get("created", 0) <= err_created]
+            if prior:
+                cand = prior[-1]
+        if cand is None:
+            cand = users[-1]
+        uc = (cand.get("time") or {}).get("created", 0)
+        text = str(cand.get("text", "") or "").strip()
+        if not text:
+            return None
+        # Bu mesajdan once basarili yanit varsa zaten tamamlanmistir, resend edilmez.
+        between = [m for m in msgs if uc < (m.get("time") or {}).get("created", 0) <= err_created]
+        if err_created and any(m.get("outcome") == "succeeded" for m in between):
+            return None
+        # Medya ekleri de yakala: revert onlari da silebilir.
+        files = user_files(sid, uc)
+        pending = {"sid": sid, "text": text, "created": uc, "captured": stamp()}
+        if files:
+            pending["files"] = files
+        with state_lock:
+            state["pending_retry"] = pending
+            save_state()
+        return pending
+    except Exception:
+        return None
+
+
+def revert_and_resend(sid, user_text, winner, revert_if_match=True, files=None, captured_created=0):
+    """Basarisiz yaniti geri al, modele gec ve kullanici mesajini yeniden gonder.
+
+    revert_if_match=True ise sadece sohbetteki son kullanici mesaji bu metinse revert yapilir.
+    Hata alan mesaj otomatik silinmisse revert atlanir, dogrudan yeniden gonderilir.
+    files verilirse medya ekleri de yeniden gonderilir (data URI formatina cevrilir).
+    captured_created: yakalanan mesajin zaman damgasi. Daha yeni bir kullanici mesaji
+    geldiyse eski mesaji tekrar gonderme (duplicate korumasi).
+    """
+    if not user_text:
+        return False
+    try:
+        # 1. Basarisiz/yanitsiz mesaji geri al (kullanici mesajina kadar revert)
+        msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or [])
+        user_msgs = [m for m in msgs if m.get("type") == "user"]
+        asst_after = False
+        reverted = False
+        should_revert = True
+        if user_msgs:
+            last_user = user_msgs[-1]
+            last_user_id = last_user.get("id")
+            user_created = (last_user.get("time") or {}).get("created", 0)
+            current_text = str(last_user.get("text", "") or "").strip()
+            if revert_if_match and current_text != str(user_text).strip():
+                # Kullanici bu arada yeni bir mesaj yazdiysa eski mesaji tekrar gonderme.
+                try:
+                    newer = int(captured_created or 0) and user_created > int(captured_created)
+                except Exception:
+                    newer = False
+                if newer:
+                    return False
+                # Hata alan mesaj zaten silinmis: tamamlanmis eski mesaji revert etme.
+                should_revert = False
+            asst_after = any(m.get("type") == "assistant"
+                             and (m.get("time") or {}).get("created", 0) > user_created
+                             for m in msgs)
+            if should_revert:
+                try:
+                    api("POST", f"/api/session/{sid}/revert/stage",
+                        {"messageID": last_user_id}, timeout=15)
+                    api("POST", f"/api/session/{sid}/revert/commit", {}, timeout=15)
+                    reverted = True
+                except Exception:
+                    try:
+                        api("DELETE", f"/api/session/{sid}/revert", timeout=10)
+                    except Exception:
+                        pass
+
+        # Metin hala sohbette, yanit yoksa ve revert basarisizsa duplicate olmasin diye gonderme.
+        if should_revert and user_msgs and (not asst_after) and (not reverted):
+            apply_model(sid, winner)
+            return False
+
+        # 2. Modele gec
+        apply_model(sid, winner)
+
+        # 3. Kullanici mesajini yeniden gonder (medya ekleriyle)
+        body = {"text": user_text}
+        if files:
+            send_files = []
+            for f in files:
+                if not isinstance(f, dict) or not f.get("data"):
+                    continue
+                mime = str(f.get("mime") or "application/octet-stream")
+                send_files.append({
+                    "id": f.get("id") or f.get("name") or "file",
+                    "name": str(f.get("name") or "file"),
+                    "mime": mime,
+                    "uri": f"data:{mime};base64,{f['data']}",
+                })
+            if send_files:
+                body["files"] = send_files
+        r = api("POST", f"/api/session/{sid}/prompt", body, timeout=20)
+        start = ((r.get("data") or {}).get("time") or {}).get("created") or now_ms()
+
+        # 4. Yeni yaniti bekle (max 60s)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            try:
+                mlist = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+            except Exception:
+                break
+            for m in mlist:
+                if m.get("type") == "idle" and (m.get("time") or {}).get("created", 0) >= start - 1500:
+                    err = m.get("error") or {}
+                    outcome = m.get("outcome", "")
+                    if err or outcome == "failed":
+                        return False
+                    if outcome == "succeeded":
+                        return True
+            time.sleep(2)
+        return False
+    except Exception:
+        return False
+
+
+def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
+    global last_prewarm_at
+    if not operation_lock.acquire(blocking=False):
+        return False
+    temp = None
+    try:
+        with state_lock:
+            if state["running"]:
+                return False
+            stop_flag.clear()
+            state["running"] = True
+            state["done"] = 0
+            if force:
+                state["results"] = {}
+            state["started"] = stamp()
+            state["finished"] = ""
+            state["note"] = reason
+            save_state()
+
+        if not sid:
+            sid = get_primary_session()
+        if not sid:
+            finish_run("Açık sohbet bulunamadı.")
+            return True
+
+        try:
+            sinfo = api("GET", f"/api/session/{sid}", timeout=10).get("data", {})
+        except Exception:
+            sinfo = {}
+        stitle = (sinfo.get("title") or sid[:14])[:40]
+
+        models = get_models()
+        ref = current_model(sid)
+
+        # Hataya dusen modeli hemen "basarisiz" olarak kaydet: tekrar tekrar test edilmesin.
+        ref_k = refkey(ref)
+        if ref_k and ref_k != "None::None":
+            reason_low = (reason or "").lower()
+            is_quota = any(x in reason_low for x in ["kota", "limit", "quota", "rate", "429", "402", "ücretsiz kullanım"])
+            fail_kind = "quota" if is_quota else "other"
+            fail_label = "⚠️ Kota/Limite takıldı" if is_quota else "🔴 Hata verdi"
+            with state_lock:
+                prev = state["results"].get(ref_k, {})
+                # Mevcut basarili kaydi ezme; hata/kota ise guncelle.
+                if prev.get("kind") != "ok" or is_quota:
+                    state["results"][ref_k] = {
+                        "key": ref_k,
+                        "name": prev.get("name") or ref.get("id", ref_k),
+                        "provider": ref.get("providerID", ""),
+                        "id": ref.get("id", ""),
+                        "kind": fail_kind,
+                        "label": fail_label,
+                        "detail": (reason or "")[:200],
+                        "reset": prev.get("reset", ""),
+                        "tested": stamp(),
+                    }
+
+        order = candidates_for(models, ref, need_media=need_media)
+        # Medya destekleyen model kalmadiysa tum listeyle devam et (medya olsa bile).
+        if need_media and not order:
+            order = candidates_for(models, ref)
+        with state_lock:
+            state["total"] = len(order)
+            save_state()
+
+        winner = None
+        skipped_keys = []
+        skipped_set = set()
+
+        # 1) Hazir tampon model varsa onu aninda kullan (probe bekleme yok).
+        buf_key = state.get("buffer_key", "")
+        if buf_key:
+            buf_model = next((m for m in order if mkey(m) == buf_key), None)
+            buf_res = state["results"].get(buf_key, {})
+            if buf_model and buf_res.get("kind") == "ok" and not recent_failure(buf_key):
+                winner = buf_model
+                with state_lock:
+                    state["done"] = 1
+                    state["total"] = 1
+                    state["note"] = reason + " → Hazır tampon model seçiliyor..."
+                    save_state()
+
+        # 2) Tampon yoksa siradaki modelleri hizli dene.
+        if not winner:
+            for retry_skipped in (False, True):
+                for m in order:
+                    if stop_flag.is_set():
+                        break
+                    key = mkey(m)
+                    if key == buf_key and not force:
+                        continue  # tampon denendi/basarisizdi
+                    if not retry_skipped:
+                        if not force and recent_failure(key):
+                            skipped_keys.append(key)
+                            skipped_set.add(key)
+                            continue
+                    elif key not in skipped_set:
+                        continue
+                    else:
+                        prev = state["results"].get(key, {})
+                        if prev.get("kind") == "quota":
+                            continue
+                    if temp is None:
+                        temp = make_temp_session()
+                    res = test_model(m, temp)
+                    with state_lock:
+                        state["results"][res["key"]] = res
+                        state["done"] += 1
+                        save_state()
+                    if res["kind"] == "ok":
+                        winner = m
+                        with state_lock:
+                            state["buffer_key"] = mkey(m)
+                            state["buffer_ready_at"] = stamp()
+                        break
+                if winner or stop_flag.is_set():
+                    break
+
+        # Liste bitti, kullanilabilir model kalmadiysa: ayni gun kota isaretlerini sifirla ve bastan dene.
+        if not winner and not stop_flag.is_set():
+            quota_keys = [mkey(m) for m in order
+                          if state["results"].get(mkey(m), {}).get("kind") == "quota"]
+            if quota_keys:
+                with state_lock:
+                    for k in quota_keys:
+                        r = state["results"].get(k)
+                        if r and r.get("kind") == "quota":
+                            r["tested"] = "2000-01-01 00:00:00"
+                            r["note"] = "Gün sonu sıfırlama - tekrar denenecek"
+                    state["note"] = reason + " → Liste bitti, kota işaretleri sıfırlanıp baştan deneniyor..."
+                    save_state()
+                for m in order:
+                    if stop_flag.is_set():
+                        break
+                    key = mkey(m)
+                    if recent_failure(key):
+                        continue
+                    if temp is None:
+                        temp = make_temp_session()
+                    res = test_model(m, temp)
+                    with state_lock:
+                        state["results"][res["key"]] = res
+                        state["done"] += 1
+                        save_state()
+                    if res["kind"] == "ok":
+                        winner = m
+                        with state_lock:
+                            state["buffer_key"] = mkey(m)
+                            state["buffer_ready_at"] = stamp()
+                        break
+
+        if temp:
+            drop_session(temp)
+
+        # Secilen modeli hem hata alan sohbete hem de o an acik olan sohbete uygula.
+        # Sadece yarim/yanitsiz/basarisiz son mesaj varsa revert+resend yap.
+        # Tamamlanmis eski mesaji bosuna tekrar gonderme.
+        applied = []
+        resent = False
+        open_sid = get_primary_session()
+
+        # Once hata aninda yakalanan mesaji kullan (revert ile silinmis olabilir).
+        pending = state.get("pending_retry") or {}
+        retry_text = ""
+        retry_files = None
+        retry_created = 0
+        if pending.get("sid") == sid and pending.get("text"):
+            try:
+                cap = datetime.strptime(pending["captured"], "%Y-%m-%d %H:%M:%S")
+                if (datetime.now() - cap).total_seconds() < 600:
+                    retry_text = str(pending["text"])
+                    retry_files = pending.get("files")
+                    retry_created = int(pending.get("created") or 0)
+            except Exception:
+                pass
+        if not retry_text:
+            retry_created, retry_text = last_turn_needs_retry(sid)
+            if retry_created:
+                retry_files = user_files(sid, retry_created)
+
+        # Mesajda medya varsa yeni model medya desteklemek zorunda.
+        need_media = bool(retry_files)
+
+        if winner:
+            # Hata alan sohbette: yarim/yanitsiz mesaj varsa revert + resend
+            if retry_text and revert_and_resend(sid, retry_text, winner, revert_if_match=True,
+                                                files=retry_files, captured_created=retry_created):
+                applied.append(sid)
+                resent = True
+            elif apply_model(sid, winner):
+                applied.append(sid)
+            if retry_text:
+                with state_lock:
+                    state["pending_retry"] = {}
+                    save_state()
+
+            # Acik sohbet (farkliysa) sadece model degistir
+            if open_sid and open_sid != sid:
+                if apply_model(open_sid, winner):
+                    applied.append(open_sid)
+
+        # Modeli degistirdigimiz sohbetlerdeki eski hata mesajlarini "islenmis" say.
+        for t in applied:
+            try:
+                tmsgs = api("GET", f"/api/session/{t}/message", timeout=15).get("data") or []
+                tcreated = latest_error_created(tmsgs)
+            except Exception:
+                tcreated = 0
+            with state_lock:
+                state["handled_errors"][t] = max(state["handled_errors"].get(t, 0), tcreated)
+
+        now = now_ms()
+        with state_lock:
+            if not winner:
+                state["pending_retry"] = {}
+            state["cooldown_until"] = time.time() + COOLDOWN_SECONDS
+            state["session_baselines"][sid] = {"updated": now, "last_created": now}
+            for t in applied:
+                state["session_baselines"][t] = {"updated": now, "last_created": now}
+            if winner and applied:
+                wk = mkey(winner)
+                state["winner"] = wk
+                state["primary_sid"] = applied[-1]
+                state["watch_model"] = wk
+                # Tampon tuketildiyse temizle; watcher siradaki 1 modeli tekrar hazirlar.
+                if state.get("buffer_key") == wk:
+                    state["buffer_key"] = ""
+                    state["buffer_ready_at"] = ""
+                where = "açık sohbetine" if applied[-1] != sid else f"'{stitle}' sohbetine"
+                if resent:
+                    note = f"{reason} → {winner.get('name')} {where} seçildi. Yarım/yanıtsız mesaj geri alınıp yeniden gönderildi, kaldığın yerden devam edebilirsin."
+                elif retry_text:
+                    note = f"{reason} → {winner.get('name')} {where} seçildi. Yarım/yanıtsız mesaj algılandı; modeli değiştirdim, tekrar göndermek için gönder'e basabilirsin."
+                else:
+                    note = f"{reason} → {winner.get('name')} {where} seçildi. Tamamlanmış mesajlara dokunulmadı, kaldığın yerden devam edebilirsin."
+                state["failovers"].append({"time": stamp(), "session": stitle, "from": refkey(ref),
+                                           "to": mkey(winner), "reason": reason,
+                                           "applied": applied, "resent": resent})
+            elif stop_flag.is_set():
+                note = "İşlem durduruldu."
+            else:
+                extra = f" ({len(skipped_keys)} model önce denendi, tekrar denendi)" if skipped_keys else ""
+                note = f"'{stitle}': {reason} → çalışan model bulunamadı{extra}."
+            state["failovers"] = state["failovers"][-20:]
+            if trigger_created and sid:
+                state["handled_errors"][sid] = max(state["handled_errors"].get(sid, 0), trigger_created)
+        finish_run(note)
+        if winner and applied:
+            last_prewarm_at = 0  # siradaki tamponu hemen hazirla
+        return True
+    except Exception as e:
+        finish_run(f"Hata: {str(e)[:150]}")
+        if trigger_created and sid:
+            with state_lock:
+                state["handled_errors"][sid] = max(state["handled_errors"].get(sid, 0), trigger_created)
+                save_state()
+        return True
+    finally:
+        operation_lock.release()
+
+
+def run_one(key, force=False):
+    if not operation_lock.acquire(blocking=False):
+        return
+    temp = None
+    try:
+        with state_lock:
+            if state["running"]:
+                return
+            stop_flag.clear()
+            state["running"] = True
+            state["total"] = 1
+            state["done"] = 0
+            state["started"] = stamp()
+            state["finished"] = ""
+            state["note"] = "Manuel model testi"
+            save_state()
+        sid = get_primary_session()
+        models = get_models()
+        model = next((m for m in models if mkey(m) == key), None)
+        if not sid or not model:
+            finish_run("Sohbet veya model bulunamadı.")
+            return
+        temp = make_temp_session()
+        res = test_model(model, temp)
+        drop_session(temp)
+        temp = None
+        if res["kind"] == "ok":
+            apply_model(sid, model)
+            with state_lock:
+                state["winner"] = key
+                state["primary_sid"] = sid
+                state["watch_model"] = key
+        with state_lock:
+            state["results"][key] = res
+            state["done"] = 1
+            state["cooldown_until"] = time.time() + COOLDOWN_SECONDS
+        msg = f"{model.get('name')}: {res['label']}"
+        if res["kind"] == "ok":
+            msg += " — açık sohbete seçildi, kaldığın yerden devam edebilirsin."
+        finish_run(msg)
+    except Exception as e:
+        finish_run(f"Hata: {str(e)[:150]}")
+    finally:
+        if temp:
+            drop_session(temp)
+        operation_lock.release()
+
+
+# --------------------------------------------------------------------------
+# Buffer: keep next preferred model pre-warmed for fast failover
+# --------------------------------------------------------------------------
+
+def prewarm_buffer():
+    """Siradaki 1 modeli arka planda test et; limit gelince hizli gecis icin hazir dursun."""
+    if state["running"]:
+        return
+    try:
+        models = get_models()
+        if not models:
+            return
+        # Mevcut modeli belirle
+        ref = {}
+        sid = get_primary_session()
+        if sid:
+            ref = current_model(sid)
+        if not ref.get("id"):
+            wk = state.get("watch_model", "")
+            if wk and "::" in wk:
+                p, i = wk.split("::", 1)
+                ref = {"providerID": p, "id": i}
+
+        cands = candidates_for(models, ref, need_media=need_media) if ref.get("id") else ordered_models(models)
+        if need_media and not ref.get("id"):
+            media_cands = [m for m in cands if supports_media(m)]
+            if media_cands:
+                cands = media_cands
+        # Zaten calisan/buffer olan modeli atla
+        target = None
+        for m in cands:
+            k = mkey(m)
+            r = state["results"].get(k, {})
+            if r.get("kind") == "ok":
+                # Yakin zamanda test edilmisse buffer olarak kabul et
+                try:
+                    t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
+                    if (datetime.now() - t).total_seconds() < QUOTA_CACHE_SECONDS:
+                        target = m
+                        break
+                except Exception:
+                    target = m
+                    break
+            if not recent_failure(k):
+                target = m
+                break
+        if not target:
+            return
+
+        key = mkey(target)
+        # Zaten hazir buffer ise dokunma
+        with state_lock:
+            if state.get("buffer_key") == key:
+                r = state["results"].get(key, {})
+                if r.get("kind") == "ok":
+                    return
+
+        # Hizli probe: temp session, kisa bekleme
+        temp = None
+        try:
+            temp = make_temp_session()
+            res = test_model_quiet(target, temp)
+        finally:
+            if temp:
+                drop_session(temp)
+
+        with state_lock:
+            state["results"][res["key"]] = res
+            if res["kind"] == "ok":
+                state["buffer_key"] = res["key"]
+                state["buffer_ready_at"] = stamp()
+            else:
+                # Bu model olmadiysa buffer'i temizle; sonraki dongude digerine bakilir
+                if state.get("buffer_key") == res["key"]:
+                    state["buffer_key"] = ""
+                    state["buffer_ready_at"] = ""
+            save_state()
+    except Exception:
+        pass
+
+
+def test_model_quiet(model, sid):
+    """Buffer prewarm icin sessiz test - state['running']/UI notlarini kirletmez."""
+    key = mkey(model)
+    ref = {"id": model["id"], "providerID": model["providerID"]}
+    try:
+        api("POST", f"/api/session/{sid}/model", {"model": ref}, timeout=15)
+    except Exception as e:
+        return make_result(model, "other", "🔴 Modele geçilemedi", str(e)[:200])
+
+    try:
+        before = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+    except Exception:
+        before = []
+    idle_before = max([m.get("time", {}).get("created", 0) for m in before if m.get("type") == "idle"], default=0)
+
+    try:
+        resp = api("POST", f"/api/session/{sid}/prompt", {"text": TEST_TEXT}, timeout=20)
+        start = ((resp.get("data") or {}).get("time") or {}).get("created") or now_ms()
+    except ApiError as e:
+        try:
+            err = json.loads(e.body).get("error", {})
+        except Exception:
+            err = {"message": e.body, "status": e.status}
+        kind, label, detail, reset = explain_error(err)
+        return make_result(model, kind, label, detail, reset)
+    except Exception as e:
+        return make_result(model, "other", "🔴 Mesaj gönderilemedi", str(e)[:200])
+
+    deadline = time.time() + 20  # buffer probe kisa
+    last_assistant = None
+    while time.time() < deadline:
+        try:
+            msgs = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+        except Exception as e:
+            return make_result(model, "other", "🔴 Yanıt okunamadı", str(e)[:200])
+        fresh = chronological([m for m in msgs if (m.get("time") or {}).get("created", 0) > idle_before])
+        assistants = [m for m in fresh if m.get("type") == "assistant"]
+        if assistants:
+            last_assistant = assistants[-1]
+        idles = [m for m in fresh if m.get("type") == "idle"
+                 and (m.get("time") or {}).get("created", 0) >= start - 1500]
+        if idles:
+            idle = idles[-1]
+            err = idle.get("error") or (last_assistant or {}).get("error")
+            outcome = idle.get("outcome", "")
+            if err or outcome == "failed":
+                kind, label, detail, reset = explain_error(err, last_assistant)
+                return make_result(model, kind, label, detail, reset)
+            if outcome == "interrupted":
+                return make_result(model, "aborted", "⚪ İşlem durduruldu", "Yanıt üretimi kesildi.")
+            if outcome == "succeeded":
+                text = str(last_assistant.get("text", "")) if last_assistant else ""
+                detail = text.strip()[:120] or "Yanıt alındı"
+                return make_result(model, "ok", "🟢 Çalışıyor", detail)
+        time.sleep(2)
+    return make_result(model, "timeout", "🔴 Zaman aşımı", "20 saniye içinde yanıt gelmedi.")
+
+
+def maybe_prewarm():
+    global last_prewarm_at
+    now = time.time()
+    if now - last_prewarm_at < 45:
+        return
+    if state.get("running"):
+        return
+    # Buffer zaten hazir ve tazeyse atla
+    bk = state.get("buffer_key", "")
+    if bk:
+        r = state["results"].get(bk, {})
+        if r.get("kind") == "ok":
+            try:
+                t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
+                if (datetime.now() - t).total_seconds() < QUOTA_CACHE_SECONDS:
+                    return
+            except Exception:
+                pass
+    if not prewarm_lock.acquire(blocking=False):
+        return
+    last_prewarm_at = now
+
+    def _run():
+        try:
+            prewarm_buffer()
+        finally:
+            prewarm_lock.release()
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+# --------------------------------------------------------------------------
+# Watcher: monitors EVERY recent chat (local-only, no external API calls)
+# --------------------------------------------------------------------------
+
+def watcher_loop():
+    last_full = 0.0
+    while True:
+        try:
+            # Taslakta medya belirdiyse mesaj gitmeden modeli degistir (her saniye).
+            if state["watch_enabled"] and not state["running"]:
+                auto_media_model()
+
+            # Hata taramasi daha seyrek (WATCH_INTERVAL).
+            if time.time() - last_full < WATCH_INTERVAL:
+                time.sleep(MEDIA_POLL_SECONDS)
+                continue
+            last_full = time.time()
+            if state["watch_enabled"] and not state["running"]:
+                with state_lock:
+                    state["watch_last_check"] = stamp()
+                save_state()
+            if state["watch_enabled"] and not state["running"] and time.time() >= state["cooldown_until"]:
+                sessions, recent = fetch_sessions()
+                primary = primary_from_sessions(sessions)
+                baselines = state["session_baselines"]
+                valid_ids = set(s["id"] for s in recent)
+
+                for k in list(baselines.keys()):
+                    if k not in valid_ids:
+                        baselines.pop(k, None)
+                for k in list(state["handled_errors"].keys()):
+                    if k not in valid_ids:
+                        state["handled_errors"].pop(k, None)
+
+                with state_lock:
+                    if primary:
+                        state["primary_sid"] = primary["id"]
+                        try:
+                            state["watch_model"] = refkey(primary.get("model") or {})
+                        except Exception:
+                            pass
+
+                trigger = None
+                for s in recent:
+                    sid = s["id"]
+                    updated = (s.get("time") or {}).get("updated", 0)
+                    base = baselines.get(sid)
+                    if base is None:
+                        try:
+                            msgs = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+                        except Exception:
+                            msgs = []
+                        start_err = latest_error_created(msgs)
+                        baselines[sid] = {"updated": updated, "last_created": updated}
+                        with state_lock:
+                            state["handled_errors"][sid] = max(
+                                state["handled_errors"].get(sid, 0), start_err)
+                        continue
+                    if updated <= base.get("updated", 0):
+                        continue
+
+                    try:
+                        msgs = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+                    except Exception:
+                        continue
+
+                    err_created = latest_error_created(msgs)
+                    already = state["handled_errors"].get(sid, 0)
+                    if err_created > already:
+                        # Eski (10 dakikadan onceki) hatalara dokunma, ama isaretle.
+                        if now_ms() - err_created < 10 * 60 * 1000:
+                            failure = next((m for m in msgs if is_failure(m)
+                                            and (m.get("time") or {}).get("created", 0) == err_created), None)
+                            label = explain_error((failure or {}).get("error") or {})[1] if failure else "🔴 Hata"
+                            title = (s.get("title") or sid[:14])[:40]
+                            trigger = (sid, f"{title}: {label}", err_created)
+                            break  # baseline'i ilerletme: islenene kadar tekrar denenir
+                        with state_lock:
+                            state["handled_errors"][sid] = max(already, err_created)
+
+                    base["updated"] = updated
+                    base["last_created"] = max(base.get("last_created", 0), updated)
+
+                with state_lock:
+                    state["watch_last_check"] = stamp()
+                    state["watch_error"] = ""
+                    save_state()
+
+                if trigger:
+                    # Hata aninda son kullanici mesajini yakala: revert sonrasi kaybolmasin.
+                    capture_pending_retry(trigger[0], trigger[2])
+                    failover(sid=trigger[0], reason=trigger[1], trigger_created=trigger[2])
+                else:
+                    # Limit gelince hizli gecis icin siradaki 1 modeli hazir tut.
+                    maybe_prewarm()
+        except Exception as e:
+            with state_lock:
+                state["watch_error"] = str(e)[:120]
+        time.sleep(MEDIA_POLL_SECONDS)
+
+
+# --------------------------------------------------------------------------
+# Historical quota errors from local DB (read-only)
+# --------------------------------------------------------------------------
+
+def db_quota_errors():
+    errors = []
+    if not os.path.exists(DB):
+        return errors
+    try:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        seen = set()
+        for (data,) in con.execute("SELECT data FROM session_message"):
+            s = str(data)
+            low = s.lower()
+            if not any(k in low for k in ["quota", "rate limit", "insufficient", "402", "429", "free usage limit", "usage limit reached", "limit reached"]):
+                continue
+            msg, status = "", ""
+            try:
+                err = (json.loads(data).get("error") or {})
+                msg, status = str(err.get("message", "")), str(err.get("status", ""))
+            except Exception:
+                m = re.search(r'"message":"([^"]{5,200})"', s)
+                msg = m.group(1) if m else ""
+            key = (msg[:80], status)
+            if not msg or key in seen:
+                continue
+            seen.add(key)
+            errors.append({"message": msg[:130], "status": status, "reset": extract_reset(None, s)})
+        con.close()
+    except Exception:
+        pass
+    return errors
+
+
+# --------------------------------------------------------------------------
+# Web UI
+# --------------------------------------------------------------------------
+
+CSS = """
+<style>
+body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+.card{background:#0f172a;border:1px solid #1e293b;border-radius:16px;padding:18px;margin-bottom:16px}
+th{text-align:left;color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:8px 12px}
+td{padding:9px 12px;border-bottom:1px solid #1e293b;font-size:13px;vertical-align:top}
+tr:hover{background:#1e293b55}
+.btn{background:#0e7490;color:#fff;border:none;padding:9px 16px;border-radius:999px;font-weight:600;cursor:pointer;font-size:13px}
+.btn:hover{background:#0891b2}
+.btn.sm{padding:5px 11px;font-size:11px}
+.btn.red{background:#9f1239}.btn.red:hover{background:#be123c}
+.btn.green{background:#166534}.btn.green:hover{background:#15803d}
+.btn.ghost{background:#1e293b;border:1px solid #334155}.btn.ghost:hover{background:#334155}
+.badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;display:inline-block}
+.ok{background:#052e16;color:#4ade80;border:1px solid #166534}
+.bad{background:#450a0a;color:#fca5a5;border:1px solid #7f1d1d}
+.warn{background:#422006;color:#fcd34d;border:1px solid #78350f}
+.info{background:#1e293b;color:#cbd5e1;border:1px solid #334155}
+.dim{color:#64748b;font-size:11px}
+.filter{padding:6px 13px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#94a3b8;cursor:pointer;font-size:12px}
+.filter.on{background:#164e63;color:#67e8f9;border-color:#0e7490}
+.smalltable td,.smalltable th{padding:6px 10px}
+.drag-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #1e293b;cursor:grab;transition:background .15s,opacity .15s}
+.drag-item:hover{background:#1e293b55}
+.drag-item.dragging{opacity:.4;background:#1e293b}
+.drag-item.drag-over{background:#164e63;border-top:2px solid #22d3ee}
+.drag-handle{color:#64748b;cursor:grab;font-size:16px;user-select:none}
+.prio-num{background:#1e293b;color:#67e8f9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;min-width:28px;text-align:center}
+.score-pill{border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700;min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+.score-pill.hi{background:#052e16;color:#4ade80;border:1px solid #166534}
+.score-pill.mid{background:#422006;color:#fbbf24;border:1px solid #854d0e}
+.score-pill.lo{background:#450a0a;color:#f87171;border:1px solid #991b1b}
+</style>
+"""
+
+JS = """
+let filter='all';
+const TAB_ID=(()=>{try{let v=sessionStorage.getItem('ocd_tab');if(!v){v=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem('ocd_tab',v);}return v;}catch(e){return String(Date.now())+'-'+Math.random();}})();
+let stale=false;
+function markStale(){
+  if(stale)return; stale=true;
+  try{window.open('','_self');window.close();}catch(e){}
+  setTimeout(()=>{
+    document.body.innerHTML='<div style="font-family:Segoe UI,sans-serif;background:#020617;color:#e2e8f0;height:100vh;margin:0;display:flex;align-items:center;justify-content:center;text-align:center"><div style="padding:24px"><div style="font-size:42px">🗂️</div><h2 style="margin:12px 0 6px">Dashboard başka bir sekmede açık</h2><p style="color:#94a3b8;max-width:430px;margin:0 auto 18px">Bu eski sekme artık kullanılmıyor. Tarayıcı izin verirse otomatik kapanacak; kapanmazsa aşağıdaki düğmeyle kapatabilirsin.</p><button onclick="window.close()" style="background:#0e7490;color:#fff;border:none;padding:10px 20px;border-radius:999px;font-weight:600;cursor:pointer">Bu sekmeyi kapat</button></div></div>';
+  },300);
+}
+function ping(){
+  fetch('/api/ping',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:TAB_ID})})
+    .then(r=>r.json()).then(d=>{
+      if(!d.active){markStale();return;}
+      setTimeout(ping,4000);
+    }).catch(()=>setTimeout(ping,6000));
+}
+function poll(){
+  if(stale)return;
+  fetch('/api/status').then(r=>r.json()).then(d=>{
+    const t=document.getElementById('tstate');
+    if(d.running){
+      const s=document.createElement('span');s.style.color='#67e8f9';
+      s.textContent=(d.note||'')+' — '+d.done+'/'+d.total+' — '+(d.current||'');
+      t.innerHTML='';t.appendChild(s);
+      document.getElementById('bar').style.width=(d.total?(d.done/d.total*100):0)+'%';
+    }else{
+      t.textContent=d.note||(d.finished?('Son işlem: '+d.finished):'');
+      document.getElementById('bar').style.width='0%';
+      if(d.just_finished) location.reload();
+    }
+    setTimeout(poll,1500);
+  }).catch(()=>setTimeout(poll,4000));
+}
+function post(url,body,cb){
+  fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):'{}'})
+  .then(r=>r.json()).then(()=>{if(cb)cb();});
+}
+function toggleWatch(){post('/api/watch',{},()=>location.reload());}
+function nextModel(){post('/api/next',{},()=>poll());}
+function testOne(k){post('/api/testone',{key:k},()=>poll());}
+function stopTest(){post('/api/stop',{},()=>poll());}
+ping();
+setTimeout(poll,400);
+
+// ---- Drag-and-drop model siralama ----
+let dragSrc=null;
+function initDrag(){
+  const list=document.getElementById('orderList');
+  if(!list)return;
+  list.querySelectorAll('.drag-item').forEach(item=>{
+    item.addEventListener('dragstart',e=>{dragSrc=item;item.classList.add('dragging');e.dataTransfer.effectAllowed='move';});
+    item.addEventListener('dragend',()=>{item.classList.remove('dragging');list.querySelectorAll('.drag-item').forEach(x=>x.classList.remove('drag-over'));});
+    item.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='move';if(item!==dragSrc)item.classList.add('drag-over');});
+    item.addEventListener('dragleave',()=>item.classList.remove('drag-over'));
+    item.addEventListener('drop',e=>{e.preventDefault();item.classList.remove('drag-over');if(!dragSrc||dragSrc===item)return;
+      const items=[...list.querySelectorAll('.drag-item')];
+      const srcIdx=items.indexOf(dragSrc), dstIdx=items.indexOf(item);
+      if(srcIdx<dstIdx){list.insertBefore(dragSrc,item.nextSibling);}else{list.insertBefore(dragSrc,item);}
+      renumber();
+    });
+  });
+}
+function renumber(){
+  const list=document.getElementById('orderList');
+  if(!list)return;
+  list.querySelectorAll('.drag-item').forEach((it,i)=>{const n=it.querySelector('.prio-num');if(n)n.textContent=i+1;});
+}
+function getOrder(){
+  const list=document.getElementById('orderList');
+  if(!list)return[];
+  return [...list.querySelectorAll('.drag-item')].map(x=>x.dataset.key);
+}
+function saveOrder(){
+  const st=document.getElementById('orderStatus');
+  post('/api/modelorder',{order:getOrder()},()=>{if(st)st.textContent='Kaydedildi ✓';setTimeout(()=>{if(st)st.textContent='';},2000);});
+}
+function resetOrder(){
+  const st=document.getElementById('orderStatus');
+  post('/api/modelorder',{order:[]},()=>{if(st)st.textContent='Varsayılan';setTimeout(()=>location.reload(),800);});
+}
+document.addEventListener('DOMContentLoaded',()=>{initDrag();});
+setTimeout(initDrag,300);
+"""
+
+
+def render():
+    try:
+        models = get_models()
+        sessions, recent = fetch_sessions()
+        api_ok = True
+    except Exception:
+        models, sessions, recent = [], [], []
+        api_ok = False
+
+    with state_lock:
+        results = dict(state["results"])
+        running = state["running"]
+        done = state["done"]
+        total = state["total"]
+        note = state["note"]
+        winner = state["winner"]
+        watching = state["watch_enabled"]
+        wmodel = state["watch_model"]
+        wcheck = state["watch_last_check"]
+        werror = state["watch_error"]
+        failovers = list(state["failovers"])[-6:]
+        primary_sid = state["primary_sid"]
+        cooldown_left = max(0, int(state["cooldown_until"] - time.time()))
+
+    names = {mkey(m): m.get("name", m.get("id")) for m in models}
+    primary = next((s for s in sessions if s.get("id") == primary_sid), None)
+    if not primary:
+        primary = primary_from_sessions(sessions)
+    active_name = names.get(wmodel, wmodel or "—")
+    counts = {"ok": 0, "quota": 0, "other": 0, "untested": 0}
+    grouped = {}
+    for m in models:
+        grouped.setdefault(m.get("providerID", "diğer"), []).append(m)
+
+    cards = ""
+
+    # Model siralama karti (drag-and-drop) — sirali liste sadece modele gore
+    ordered = ordered_models(models)
+    alt_counts = {}
+    for m in models:
+        mid = m.get("id", "")
+        alt_counts[mid] = alt_counts.get(mid, 0) + 1
+    order_items = ""
+    for i, m in enumerate(dedupe_models(ordered)):
+        mid = m.get("id", "")
+        score = score_for(m)
+        pname = provider_label(m.get("providerID", ""))
+        alt = alt_counts.get(mid, 1) - 1
+        alt_badge = (f'<span class="dim" style="font-size:10px">+{alt} yedek</span>'
+                     if alt > 0 else "")
+        score_cls = "hi" if score >= 85 else ("mid" if score >= 70 else "lo")
+        order_items += f"""
+        <div class="drag-item" draggable="true" data-key="{esc(mid)}" data-idx="{i}">
+          <span class="drag-handle">☰</span>
+          <span class="prio-num">{i + 1}</span>
+          <span style="flex:1;min-width:0">
+            <span style="color:#e2e8f0">{esc(m.get('name', mid))}</span>
+            <span class="dim" style="font-family:monospace;font-size:11px;margin-left:6px">{esc(mid)}</span>
+          </span>
+          <span class="badge info" style="font-size:9px">{esc(pname)}</span>
+          {alt_badge}
+          <span class="score-pill {score_cls}" title="{esc(MODEL_SCORE_NOTE)}">{score}<span style="font-size:9px;opacity:.7">/100</span></span>
+        </div>"""
+    if not order_items:
+        order_items = '<div class="dim" style="padding:12px">Model bulunamadı</div>'
+    order_card = f"""
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:8px">
+        <h2 style="color:#22d3ee;font-size:17px;margin:0">🎯 Model Sıralaması (sürükle-bırak)</h2>
+        <span class="badge info">Tercih sırası</span>
+      </div>
+      <div class="dim" style="margin-bottom:10px">Sıralama yalnızca modele göre yapılır; sağlayıcı sıralama ölçütü değildir. Sağdaki <b>puan</b> kodlama/vibecoding kalitesidir. 1. sıradaki model ilk tercih edilir; hata olursa 2. sıradakine geçilir.</div>
+      <div style="display:flex;align-items:center;gap:10px;padding:0 12px 6px;color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.05em">
+        <span style="flex:1">Model</span><span>Sağlayıcı</span><span style="min-width:52px;text-align:right">Puan</span>
+      </div>
+      <div id="orderList" style="background:#020617;border-radius:12px;overflow:hidden">{order_items}</div>
+      <div style="margin-top:10px;display:flex;gap:8px">
+        <button class="btn sm" onclick="saveOrder()">💾 Sıralamayı Kaydet</button>
+        <button class="btn sm ghost" onclick="resetOrder()">↺ Varsayılan</button>
+        <span id="orderStatus" class="dim" style="align-self:center"></span>
+      </div>
+    </div>"""
+    for pid, mlist in grouped.items():
+        rows = ""
+        for m in mlist:
+            key = mkey(m)
+            r = results.get(key)
+            if not r:
+                cell = '<span class="badge info">⏭ Test edilmedi</span>'
+                kind = "untested"
+            else:
+                kind = r.get("kind", "other")
+                cls = "ok" if kind == "ok" else ("warn" if kind == "quota" else "bad")
+                cell = f'<span class="badge {cls}">{esc(r["label"])}</span>'
+                if r.get("detail"):
+                    cell += f'<div class="dim" style="margin-top:4px;max-width:330px">{esc(r["detail"])}</div>'
+                if r.get("reset"):
+                    cell += f'<div style="color:#fcd34d;font-size:11px;margin-top:3px">🕐 {esc(r["reset"])}</div>'
+                if r.get("tested"):
+                    cell += f'<div class="dim" style="margin-top:3px">{esc(r["tested"])}</div>'
+            counts[kind] = counts.get(kind, 0) + 1
+            free = "Ücretsiz" if not m.get("cost") or all(
+                (c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in m.get("cost", [])) else "Ücretli"
+            star = ' <span style="color:#4ade80">★</span>' if key == winner else ""
+            rows += f"""
+            <tr data-kind="{kind}">
+              <td style="color:#e2e8f0">{esc(m.get('name'))}{star}<div class="dim" style="font-family:monospace">{esc(m.get('id'))}</div></td>
+              <td><span class="badge info">{free}</span></td>
+              <td><span class="score-pill {'hi' if score_for(m) >= 85 else ('mid' if score_for(m) >= 70 else 'lo')}">{score_for(m)}</span></td>
+              <td>{cell}</td>
+              <td><button class="btn sm ghost" data-key="{esc(key)}" onclick="testOne(this.dataset.key)">Dene</button></td>
+            </tr>"""
+        cards += f"""
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:4px">
+            <h2 style="color:#818cf8;font-size:17px;margin:0">🏢 {esc(provider_label(pid))}</h2>
+            <span class="badge info">{len(mlist)} model</span>
+          </div>
+          <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+            <thead><tr><th>Model</th><th>Maliyet</th><th>Puan</th><th>Test sonucu</th><th>İşlem</th></tr></thead>
+            <tbody>{rows}</tbody>
+          </table></div>
+        </div>"""
+
+    # watched sessions
+    sess_rows = ""
+    for s in sorted(recent, key=lambda x: (x.get("time") or {}).get("viewed")
+                    or (x.get("time") or {}).get("updated") or 0, reverse=True)[:8]:
+        m = s.get("model") or {}
+        mk = refkey(m)
+        mname = names.get(mk, m.get("id", "—"))
+        is_primary = primary and s.get("id") == primary.get("id")
+        mark = ' <span class="badge ok" style="font-size:9px">AÇIK</span>' if is_primary else ""
+        sess_rows += f"""<tr>
+          <td style="color:#cbd5e1">{esc((s.get('title') or '(başlıksız)')[:46])}{mark}</td>
+          <td style="color:#67e8f9;font-family:monospace;font-size:11px">{esc(mname)}</td>
+          <td class="dim">{fmt_ms((s.get('time') or {}).get('updated'))}</td>
+        </tr>"""
+
+    sess_card = f"""
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:6px">
+        <h2 style="color:#22d3ee;font-size:17px;margin:0">👁 İzlenen sohbetler</h2>
+        <span class="badge ok">{len(recent)} sohbet izleniyor</span>
+      </div>
+      <table class="smalltable" style="width:100%;border-collapse:collapse">
+        <thead><tr><th>Sohbet</th><th>Aktif model</th><th>Son etkinlik</th></tr></thead>
+        <tbody>{sess_rows or '<tr><td class="dim" colspan=3>Sohbet bulunamadı</td></tr>'}</tbody>
+      </table>
+    </div>"""
+
+    hist = ""
+    if failovers:
+        items = "".join(
+            f'<li style="margin-bottom:5px"><b style="color:#67e8f9">{esc(f["time"])}</b> — '
+            f'<b>{esc(f.get("session", ""))}</b>: {esc(names.get(f.get("from"), f.get("from")))} → '
+            f'<b style="color:#4ade80">{esc(names.get(f.get("to"), f.get("to")))}</b> '
+            f'<span class="dim">({esc(str(f.get("reason", ""))[:70])})</span></li>' for f in reversed(failovers))
+        hist = (f'<details class="card"><summary style="cursor:pointer;color:#67e8f9;font-size:13px">'
+                f'Otomatik geçiş geçmişi ({len(failovers)})</summary>'
+                f'<ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>')
+
+    qerr = db_quota_errors()
+    qhtml = ""
+    if qerr:
+        items = "".join(
+            f'<li style="margin-bottom:4px">HTTP {int(e["status"])} — {esc(e["message"])} {("🕐 " + esc(e["reset"])) if e["reset"] else ""}</li>'
+            for e in qerr[:8])
+        qhtml = f"""<details class="card"><summary style="cursor:pointer;color:#fca5a5;font-size:13px">
+        Geçmiş kota hataları (yerel kayıt — {len(qerr)}):</summary>
+        <ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>"""
+
+    if not api_ok:
+        cards = '<div class="card" style="color:#fca5a5">OpenCode sunucusuna bağlanılamadı. Uygulamanın açık olduğundan emin olun.</div>'
+
+    watch_badge = ('<span class="badge ok">🟢 İzleme aktif</span>' if watching
+                   else '<span class="badge info">⏸ İzleme kapalı</span>')
+    watch_btn = ('⏸ İzlemeyi kapat' if watching else '▶ İzlemeyi aç')
+
+    html = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8">
+    <title>OpenCode Model Paneli</title>{CSS}</head>
+    <body style="background:#020617;color:#e2e8f0;margin:0;padding:26px">
+    <div style="max-width:1150px;margin:0 auto">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
+          <div>
+            <h1 style="color:#22d3ee;font-size:26px;margin:0">⚡ OpenCode Model Paneli</h1>
+            <div class="dim" style="margin-top:6px">Tüm sohbetleri izler. Hangi sohbette model hata verirse (kota, anahtar, model yok...) sıradaki çalışan modeli boş bir oturumda test eder; hem hata alan sohbete hem açık sohbete uygular. Modeli elle seçmiş olman fark etmez. Model sırasını sürükle-bırak ile düzenleyebilirsin.</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn {'ghost' if watching else 'green'}" onclick="toggleWatch()">{watch_btn}</button>
+            <button class="btn" onclick="nextModel()">Açık sohbette sıradakini dene</button>
+            <button class="btn red" onclick="stopTest()">⏹ Durdur</button>
+          </div>
+        </div>
+        <div style="margin-top:14px;padding-top:14px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
+          <div>
+            <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">Şu an açık sohbet:</span> <b style="color:#e2e8f0">{esc(active_name)}</b></div>
+            <div class="dim" style="margin-top:5px">Son kontrol: {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}{(' • sonraki test ' + str(cooldown_left) + ' sn sonra') if cooldown_left else ''}</div>
+            <div class="dim" style="margin-top:3px">Hata algılanmadan hiçbir API isteği yapılmaz.</div>
+          </div>
+          <div style="min-width:300px">
+            <p id="tstate" style="color:#64748b;font-size:12px;margin:0">{esc(note or 'İşlem yok — izleme sürüyor')}</p>
+            <div style="background:#1e293b;height:5px;border-radius:99px;margin-top:8px;overflow:hidden">
+              <div id="bar" style="background:#22d3ee;height:100%;width:0%;transition:width .4s"></div>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+          <button class="filter on" data-f="all" onclick="setFilter('all')">Tümü ({len(models)})</button>
+          <button class="filter" data-f="ok" onclick="setFilter('ok')">✅ Çalışan ({counts.get('ok',0)})</button>
+          <button class="filter" data-f="quota" onclick="setFilter('quota')">🔴 Kota dolu ({counts.get('quota',0)})</button>
+          <button class="filter" data-f="other" onclick="setFilter('other')">⚠ Diğer hata ({counts.get('other',0)})</button>
+          <button class="filter" data-f="untested" onclick="setFilter('untested')">⏭ Test edilmeyen ({counts.get('untested',0)})</button>
+        </div>
+      </div>
+      {sess_card}
+      {order_card}
+      {cards}
+      {hist}
+      {qhtml}
+      <div style="text-align:center;color:#64748b;font-size:11px;margin-top:28px;border-top:1px solid #0f172a;padding-top:14px">
+        OpenCode Dashboard • {len(models)} model • {len(grouped)} sağlayıcı •
+        {counts.get('ok',0)} çalışan • {counts.get('quota',0)} kota dolu • {len(recent)} sohbet izleniyor
+      </div>
+    </div>
+    <script>{JS}</script>
+    </body></html>"""
+    return html.encode("utf-8")
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        global finish_signal
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except Exception:
+            body = {}
+        if self.path == "/api/ping":
+            return self._json(register_ping(body.get("id", "")))
+        if self.path == "/api/modelorder":
+            new_order = body.get("order", [])
+            if isinstance(new_order, list):
+                ids = []
+                for k in new_order:
+                    mid = str(k).split("::", 1)[-1] if "::" in str(k) else str(k)
+                    if mid and mid not in ids:
+                        ids.append(mid)
+                with state_lock:
+                    state["model_order"] = ids
+                    save_state()
+            return self._json({"ok": True, "order": state.get("model_order", [])})
+        if self.path == "/api/watch":
+            with state_lock:
+                state["watch_enabled"] = bool(body.get("enabled", not state["watch_enabled"]))
+                enabled = state["watch_enabled"]
+                save_state()
+            return self._json({"ok": True, "enabled": enabled})
+        if self.path in ("/api/next", "/api/autotest"):
+            threading.Thread(target=failover,
+                             kwargs={"sid": None, "reason": "Manuel: sıradaki model", "force": True},
+                             daemon=True).start()
+            return self._json({"ok": True})
+        if self.path == "/api/testone":
+            threading.Thread(target=run_one, args=(body.get("key", ""),), daemon=True).start()
+            return self._json({"ok": True})
+        if self.path == "/api/stop":
+            stop_flag.set()
+            return self._json({"ok": True})
+        self.send_error(404)
+
+    def do_GET(self):
+        global finish_signal
+        if self.path == "/api/modelorder":
+            with state_lock:
+                return self._json({"ok": True, "order": list(state.get("model_order", []))})
+        if self.path == "/api/status":
+            with state_lock:
+                d = {
+                    "running": state["running"],
+                    "done": state["done"],
+                    "total": state["total"],
+                    "current": state["current"],
+                    "note": state["note"],
+                    "finished": state["finished"],
+                    "just_finished": finish_signal,
+                    "watch_enabled": state["watch_enabled"],
+                    "watch_model": state["watch_model"],
+                    "watch_last_check": state["watch_last_check"],
+                }
+            finish_signal = False
+            return self._json(d)
+        if self.path in ("/", "/index.html"):
+            try:
+                data = render()
+            except Exception as e:
+                data = f"<h3 style='color:#fca5a5'>Hata: {e}</h3>".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_error(404)
+
+
+class Server(socketserver.ThreadingTCPServer):
+    # Windows'ta SO_REUSEADDR ayni portu iki surece acar; eski kod hizmet vermeye devam eder.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
+def recent_tab_open():
+    """Son TAB_TTL saniye icinde bir dashboard sekmesi kalp atisi gonderdiyse True."""
+    try:
+        return (time.time() - float(state.get("tab_ping", 0) or 0)) < TAB_TTL
+    except Exception:
+        return False
+
+
+def port_busy():
+    s = socket.socket()
+    try:
+        s.bind((HOST, PORT))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def log_crash():
+    import traceback
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode_dashboard.log")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n--- %s ---\n" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            traceback.print_exc(file=f)
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        load_state()
+        if port_busy():
+            print(f"Dashboard zaten calisiyor: http://localhost:{PORT}")
+        else:
+            print(f"Dashboard http://localhost:{PORT} adresinde calisiyor...")
+            if HOST == "0.0.0.0":
+                print(f"LAN erisimi acik (0.0.0.0:{PORT}). Sadece guvenli agda kullanin.")
+            # Yakinda acilmis bir dashboard sekmesi varsa yenisini acma (sekme spamini onler).
+            if recent_tab_open():
+                print("Acik dashboard sekmesi bulundu, yeni sekme acilmadi.")
+            else:
+                threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()
+            threading.Thread(target=watcher_loop, daemon=True).start()
+            with Server((HOST, PORT), Handler) as httpd:
+                try:
+                    httpd.serve_forever()
+                except KeyboardInterrupt:
+                    pass
+    except Exception:
+        log_crash()
+        raise

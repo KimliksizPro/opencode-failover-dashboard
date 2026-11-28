@@ -1,0 +1,34 @@
+# --- kisisel durum / oturum verisi (ASLA yayina girmez) ---
+test_state.json
+test_state*.json
+test_state.json.bak
+out.txt
+*.log
+pending_retry*
+model_test_results.json
+
+# --- kimlik bilgileri ---
+.env
+.env.*
+service.json
+secrets.*
+*.pem
+*.key
+
+# --- yerel yapilandirma (kullaniciya ozel) ---
+opencode.jsonc
+docker-compose.yml
+
+# --- python / arac ciktilari ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+probe/
+PROBE/
+.pytest_cache/
+
+# --- isletim sistemi ---
+Thumbs.db
+desktop.ini
+.DS_Store
