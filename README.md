@@ -1,5 +1,7 @@
 # OpenCode Failover Dashboard
 
+[🇹🇷 Türkçe](README.tr.md) | **🇬🇧 English**
+
 A local dashboard for [OpenCode](https://opencode.ai) that watches your chats and
 automatically moves them to the next working model when a model hits a quota,
 rate limit, missing API key, or another provider error.

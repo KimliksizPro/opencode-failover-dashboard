@@ -1,0 +1,107 @@
+# OpenCode Failover Dashboard
+
+**🇹🇷 Türkçe** | [🇬🇧 English](README.md)
+
+[OpenCode](https://opencode.ai) için yerel panel: sohbetlerinizdeki model kota, rate limit, API anahtarı veya başka bir sağlayıcı hatasına takıldığında otomatik olarak sıradaki çalışan modele geçer.
+
+Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuyla konuşur; verilerinizi üçüncü taraf bir servise asla göndermez.
+
+> **Durum:** deneysel. Kullandığı OpenCode HTTP API'si yukarıda hâlâ deneysel olarak işaretlendiği için OpenCode sürümleri arasında uç noktalar değişebilir.
+
+## Özellikler
+
+- **Otomatik failover** – tüm son sohbetleri izler. Bir model hata verince, sizin belirlediğiniz sıradaki sıradaki model boş bir oturumda test edilir ve hataya düşen sohbete uygulanır (modeli elle seçmiş olsanız bile).
+- **Gerçek yeniden deneme, kopya değil** – kota/limit hatasında yanıtlanmamış son kullanıcı mesajı geri alınır (revert) ve yeni modelle yeniden gönderilir. Tamamlanmış mesajlar asla tekrar gönderilmez. Failover sürerken siz daha yeni bir mesaj gönderdiyseniz eski mesaj tekrar gönderilmez.
+- **Medya farkında model seçimi** – taslakta fotoğraf, ses veya video eki varsa, panel gönder tuşuna basmadan ÖNCE medya destekleyen ilk modeli seçer. Böylece "görseli göremiyorum" deyip token harcayan modeller engellenir. Prompt'u asla sizin yerinize göndermez.
+- **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
+- **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
+- **Hazır tampon** – boştayken sıradaki model önceden test edilir; failover hızlı geçer.
+- **Türkçe hata etiketleri** – kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası ve zaman aşımı düz Türkçe gösterilir.
+- **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
+- **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.
+
+## Gereksinimler
+
+- Windows 10/11
+- Python 3.10 veya daha yeni
+- OpenCode masaüstü uygulaması (panel yerel OpenCode sunucusunu okur)
+
+Yollar ve süreç yönetimi Windows'a özeldir. Çekirdek API mantığı taşınabilir olabilir ama kutudan çıktığı gibi desteklenmez.
+
+## Hızlı başlangıç
+
+1. OpenCode'u kurun ve başlatın. Yerel sunucu ve `~/.config/opencode/service.json` oluşması için en az bir sohbet açın.
+2. Bu depoyu indirin veya klonlayın.
+3. Çalıştırın:
+
+   ```bat
+   python opencode_dashboard.py
+   ```
+
+4. <http://localhost:8089> adresini açın.
+
+Panel OpenCode CLI'yı otomatik bulur:
+
+1. `OPENCODE_CLI` ortam değişkeni
+2. `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`
+3. `PATH` üzerindeki `opencode-cli`
+
+Konsol penceresi olmadan başlatmak için `pythonw.exe`:
+
+```bat
+start "" pythonw opencode_dashboard.py
+```
+
+## Nasıl çalışır
+
+1. İzleyici, yerel OpenCode sunucusunu (`http://127.0.0.1:<port>`) yoklar; oturum ve mesajları okur. `~/.config/opencode/service.json` içindeki Basic-auth şifresini kullanır; şifre yalnızca yerelde okunur, hiçbir yerde görüntülenmez veya iletilmez.
+2. Hata algılandığında hataya düşen model işaretlenir ve sıradaki modeller boş bir geçici oturumda tek tek test edilir (düşük token maliyeti).
+3. İlk çalışan model hataya düşen sohbete uygulanır. Son kullanıcı mesajı yanıtlanmamışsa geri alınır ve yeni modelle yeniden gönderilir.
+4. Geçici test oturumları sonradan silinir.
+
+Panel yalnızca kendi oluşturduğu geçici oturumları siler; sohbetlerinizi silmez.
+
+## Medya algılama
+
+OpenCode gönderilmemiş taslakları `%APPDATA%\ai.opencode.desktop\drafts.sqlite` içinde tutar. Panel bu dosyayı salt-okunur okuyarak oturum taslaklarındaki görsel/ses/video eklerini arar. Geçerli model bu girdi türünü kabul edemiyorsa, sohbeti sıranızdaki ilk medya destekleyen modele geçirir. Prompt yazma alanınızda kalır; gönder tuşuna hâlâ siz basarsınız.
+
+Henüz bir oturuma bağlanmamış taslaklar (örneğin yepyeni bir sekme) bir sohbet modeliyle eşlenemez; oturum oluşana kadar yok sayılır.
+
+## Ağ erişimi ve güvenlik
+
+- Panel varsayılan olarak yalnızca **127.0.0.1** dinler.
+- Telefon/LAN erişimi için `--lan` (veya `DASHBOARD_HOST=0.0.0.0`) ile başlatın. Panelin **kimlik doğrulaması yoktur**; porta ulaşabilen herkes kontrol edebilir. Yalnızca güvendiğiniz özel ağda kullanın; gerekirse port açmak için depodaki firewall betiğini kullanın.
+- Telemetri, analitik veya dış istek yoktur. Tek ağ trafiği yerel OpenCode sunucusunadır.
+- Kimlik bilgileri yerel OpenCode ayarlarından okunur; hiçbir şey koda gömülü değildir.
+- Yerel durum dosyası sohbet ID'leri ve oturum bilgisi içerir. `.gitignore` içinde listelidir ve kesinlikle commit edilmemelidir.
+
+## Yapılandırma
+
+| Ayar | Varsayılan | Açıklama |
+| --- | --- | --- |
+| `--lan` | kapalı | Tüm arayüzleri dinle (telefon/LAN erişimi) |
+| `DASHBOARD_HOST` | `127.0.0.1` | Dinleme adresini ez |
+| `OPENCODE_CLI` | otomatik | OpenCode CLI çalıştırılabilir dosyasının yolu |
+
+Port: `8089`.
+
+## Dosyalar
+
+| Dosya | Amaç |
+| --- | --- |
+| `opencode_dashboard.py` | Panel, izleyici, failover mantığı, web arayüzü |
+| `OpenCode-Dashboard-Opener.bat` | Paneli ve OpenCode'u konsolsuz başlatır |
+| `dashboard_firewall.bat` / `.ps1` | LAN erişimi için isteğe bağlı Windows Firewall kuralı |
+| `LICENSE` | MIT lisansı |
+
+## Sınırlamalar
+
+- Arayüz metinleri Türkçedir.
+- Model kalite puanları tahmindir, resmi benchmark değildir.
+- Otomatik failover model testleri sırasında az miktarda token harcayabilir.
+- OpenCode HTTP API'si deneyseldir ve değişebilir.
+- Panel OpenCode'u kontrol eder; çalıştırmadan önce kodu inceleyin.
+
+## Lisans
+
+MIT. Bkz. [LICENSE](LICENSE).
