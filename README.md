@@ -1,6 +1,6 @@
 # OpenCode Failover Dashboard
 
-[🇹🇷 Türkçe](README.tr.md) | **🇬🇧 English**
+[![Türkçe](https://img.shields.io/badge/T%C3%BCrk%C3%A7e%20%F0%9F%87%B9%F0%9F%87%B7-README-green)](README.tr.md) [![English](https://img.shields.io/badge/English%20%F0%9F%87%AC%F0%9F%87%A7-README-green)](README.md) [![Telegram](https://img.shields.io/badge/Telegram-%F0%9F%92%AC%20yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
 
 A local dashboard for [OpenCode](https://opencode.ai) that watches your chats and
 automatically moves them to the next working model when a model hits a quota,
@@ -9,34 +9,36 @@ rate limit, missing API key, or another provider error.
 Everything runs on your own machine. The dashboard talks only to the local
 OpenCode server and never sends your data to a third-party service.
 
+![Dashboard view](docs/dashboard.jpeg)
+
 > **Status:** experimental. The OpenCode HTTP API it uses is still marked
 > experimental upstream, so endpoints may change between OpenCode releases.
 
-## Features
+## ✨ Features
 
-- **Automatic failover** – watches every recent chat. When a model fails, the
+- 🔁 **Automatic failover** – watches every recent chat. When a model fails, the
   next model in your order is tested in a throwaway session and applied to the
   chat that failed (even if you picked the model manually).
-- **Real retry, not a duplicate** – on a quota/limit error the last
+- 📨 **Real retry, not a duplicate** – on a quota/limit error the last
   *unanswered* user message is reverted and re-sent with the new model.
   Completed messages are never re-sent. If you send a newer message while a
   failover is running, the old message is not re-sent.
-- **Media-aware model selection** – if a draft contains an image, audio, or
+- 🖼️ **Media-aware model selection** – if a draft contains an image, audio, or
   video attachment, the dashboard picks the first media-capable model *before*
   you press send. This avoids models that silently answer "I can't see the
   image" and waste tokens. The dashboard never sends the prompt for you.
-- **Quality scores** – each model shows an estimated 0–100 coding quality score.
+- 🏷️ **Quality scores** – each model shows an estimated 0–100 coding quality score.
   Drag and drop to change the failover order.
-- **Quota memory** – a model that hit its quota is skipped for the rest of the
-  day. If the whole list is exhausted, the quota marks are reset once and the
-  list is tried again.
-- **Warm buffer** – while idle, the next model is tested in advance so a
+- 🧠 **Quota memory** – a model that hit its quota is skipped for the rest of
+  the day. If the whole list is exhausted, the quota marks are reset once and
+  the list is tried again.
+- ⚡ **Warm buffer** – while idle, the next model is tested in advance so a
   failover can switch quickly.
-- **Turkish error labels** – quota, rate limit, API key, access, missing model,
+- 🇹🇷 **Turkish error labels** – quota, rate limit, API key, access, missing model,
   server error, and timeout are shown in plain Turkish.
-- **Phone/LAN access (optional)** – start with `--lan` to open the dashboard
+- 📱 **Phone/LAN access (optional)** – start with `--lan` to open the dashboard
   from another device on your network.
-- **No extra dependencies** – Python standard library only.
+- 📦 **No extra dependencies** – Python standard library only.
 
 ## Requirements
 
@@ -72,7 +74,7 @@ To start without a console window, use `pythonw.exe`:
 start "" pythonw opencode_dashboard.py
 ```
 
-## How it works
+## 📖 How it works
 
 1. The watcher polls the local OpenCode server (`http://127.0.0.1:<port>`) and
    reads sessions and messages. It uses the Basic-auth password from
@@ -99,7 +101,7 @@ press send.
 Drafts that are not attached to a session yet (for example a brand-new tab)
 cannot be mapped to a chat model and are ignored until the session exists.
 
-## Network exposure and security
+## 🔒 Network exposure and security
 
 - By default the dashboard listens on **127.0.0.1 only**.
 - Start with `--lan` (or set `DASHBOARD_HOST=0.0.0.0`) to allow phone/LAN
@@ -139,6 +141,10 @@ The port is `8089`.
 - The OpenCode HTTP API is experimental and may change.
 - The dashboard controls OpenCode; review the code before running it.
 
-## License
+## 📄 License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+[![💬 Telegram'dan yazın](https://img.shields.io/badge/Contact%20on%20Telegram-%F0%9F%92%AC%20%40yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)

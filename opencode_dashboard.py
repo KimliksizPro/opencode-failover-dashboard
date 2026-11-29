@@ -1049,6 +1049,19 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                         "tested": stamp(),
                     }
 
+        # Medya ihtiyaci: hata aninda yakalanan mesajda (varsa) dosya eki var mi?
+        _p = state.get("pending_retry") or {}
+        need_media = bool(_p.get("sid") == sid and _p.get("files"))
+        if not need_media:
+            try:
+                _msgs = chronological(api("GET", f"/api/session/{sid}/message", timeout=10).get("data") or [])
+                _users = [m for m in _msgs if m.get("type") == "user"]
+                if _users:
+                    _uc = (_users[-1].get("time") or {}).get("created", 0)
+                    need_media = bool(user_files(sid, _uc))
+            except Exception:
+                need_media = False
+
         order = candidates_for(models, ref, need_media=need_media)
         # Medya destekleyen model kalmadiysa tum listeyle devam et (medya olsa bile).
         if need_media and not order:

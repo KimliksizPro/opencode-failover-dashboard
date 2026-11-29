@@ -1,24 +1,26 @@
 # OpenCode Failover Dashboard
 
-**🇹🇷 Türkçe** | [🇬🇧 English](README.md)
+[![Türkçe](https://img.shields.io/badge/T%C3%BCrk%C3%A7e%20%F0%9F%87%B9%F0%9F%87%B7-README-green)](README.tr.md) [![English](https://img.shields.io/badge/English%20%F0%9F%87%AC%F0%9F%87%A7-README-green)](README.md) [![Telegram](https://img.shields.io/badge/Telegram-%F0%9F%92%AC%20yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
 
 [OpenCode](https://opencode.ai) için yerel panel: sohbetlerinizdeki model kota, rate limit, API anahtarı veya başka bir sağlayıcı hatasına takıldığında otomatik olarak sıradaki çalışan modele geçer.
 
 Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuyla konuşur; verilerinizi üçüncü taraf bir servise asla göndermez.
 
+![Panel görünümü](docs/dashboard.jpeg)
+
 > **Durum:** deneysel. Kullandığı OpenCode HTTP API'si yukarıda hâlâ deneysel olarak işaretlendiği için OpenCode sürümleri arasında uç noktalar değişebilir.
 
-## Özellikler
+## ✨ Özellikler
 
-- **Otomatik failover** – tüm son sohbetleri izler. Bir model hata verince, sizin belirlediğiniz sıradaki sıradaki model boş bir oturumda test edilir ve hataya düşen sohbete uygulanır (modeli elle seçmiş olsanız bile).
-- **Gerçek yeniden deneme, kopya değil** – kota/limit hatasında yanıtlanmamış son kullanıcı mesajı geri alınır (revert) ve yeni modelle yeniden gönderilir. Tamamlanmış mesajlar asla tekrar gönderilmez. Failover sürerken siz daha yeni bir mesaj gönderdiyseniz eski mesaj tekrar gönderilmez.
-- **Medya farkında model seçimi** – taslakta fotoğraf, ses veya video eki varsa, panel gönder tuşuna basmadan ÖNCE medya destekleyen ilk modeli seçer. Böylece "görseli göremiyorum" deyip token harcayan modeller engellenir. Prompt'u asla sizin yerinize göndermez.
-- **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
-- **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
-- **Hazır tampon** – boştayken sıradaki model önceden test edilir; failover hızlı geçer.
-- **Türkçe hata etiketleri** – kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası ve zaman aşımı düz Türkçe gösterilir.
-- **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
-- **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.
+- 🔁 **Otomatik failover** – tüm son sohbetleri izler. Bir model hata verince, sizin belirlediğiniz sıradaki sıradaki model boş bir oturumda test edilir ve hataya düşen sohbete uygulanır (modeli elle seçmiş olsanız bile).
+- 📨 **Gerçek yeniden deneme, kopya değil** – kota/limit hatasında yanıtlanmamış son kullanıcı mesajı geri alınır (revert) ve yeni modelle yeniden gönderilir. Tamamlanmış mesajlar asla tekrar gönderilmez. Failover sürerken siz daha yeni bir mesaj gönderdiyseniz eski mesaj tekrar gönderilmez.
+- 🖼️ **Medya farkında model seçimi** – taslakta fotoğraf, ses veya video eki varsa, panel gönder tuşuna basmadan ÖNCE medya destekleyen ilk modeli seçer. Böylece "görseli göremiyorum" deyip token harcayan modeller engellenir. Prompt'u asla sizin yerinize göndermez.
+- 🏷️ **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
+- 🧠 **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
+- ⚡ **Hazır tampon** – boştayken sıradaki model önceden test edilir; failover hızlı geçer.
+- 🇹🇷 **Türkçe hata etiketleri** – kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası ve zaman aşımı düz Türkçe gösterilir.
+- 📱 **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
+- 📦 **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.
 
 ## Gereksinimler
 
@@ -52,7 +54,7 @@ Konsol penceresi olmadan başlatmak için `pythonw.exe`:
 start "" pythonw opencode_dashboard.py
 ```
 
-## Nasıl çalışır
+## 📖 Nasıl çalışır
 
 1. İzleyici, yerel OpenCode sunucusunu (`http://127.0.0.1:<port>`) yoklar; oturum ve mesajları okur. `~/.config/opencode/service.json` içindeki Basic-auth şifresini kullanır; şifre yalnızca yerelde okunur, hiçbir yerde görüntülenmez veya iletilmez.
 2. Hata algılandığında hataya düşen model işaretlenir ve sıradaki modeller boş bir geçici oturumda tek tek test edilir (düşük token maliyeti).
@@ -67,7 +69,7 @@ OpenCode gönderilmemiş taslakları `%APPDATA%\ai.opencode.desktop\drafts.sqlit
 
 Henüz bir oturuma bağlanmamış taslaklar (örneğin yepyeni bir sekme) bir sohbet modeliyle eşlenemez; oturum oluşana kadar yok sayılır.
 
-## Ağ erişimi ve güvenlik
+## 🔒 Ağ erişimi ve güvenlik
 
 - Panel varsayılan olarak yalnızca **127.0.0.1** dinler.
 - Telefon/LAN erişimi için `--lan` (veya `DASHBOARD_HOST=0.0.0.0`) ile başlatın. Panelin **kimlik doğrulaması yoktur**; porta ulaşabilen herkes kontrol edebilir. Yalnızca güvendiğiniz özel ağda kullanın; gerekirse port açmak için depodaki firewall betiğini kullanın.
@@ -102,6 +104,10 @@ Port: `8089`.
 - OpenCode HTTP API'si deneyseldir ve değişebilir.
 - Panel OpenCode'u kontrol eder; çalıştırmadan önce kodu inceleyin.
 
-## Lisans
+## 📄 Lisans
 
 MIT. Bkz. [LICENSE](LICENSE).
+
+---
+
+[![💬 Telegram'dan yazın](https://img.shields.io/badge/Telegram%27den%20yaz%C4%B1n-%F0%9F%92%AC%20%40yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
