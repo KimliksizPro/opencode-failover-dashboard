@@ -109,6 +109,8 @@ state = {
     "model_order": [],
     "buffer_key": "",
     "buffer_ready_at": "",
+    "last_good_key": "",
+    "last_good_at": "",
     "pending_retry": {},
     "media_switch": {},
 }
@@ -323,7 +325,7 @@ def load_state():
         for k in ["results", "winner", "finished", "watch_enabled", "primary_sid", "watch_model",
                   "watch_last_check", "cooldown_until", "failovers", "session_baselines",
                   "handled_errors", "tab_ping", "model_order", "buffer_key", "buffer_ready_at",
-                  "pending_retry", "media_switch"]:
+                  "pending_retry", "media_switch", "last_good_key", "last_good_at"]:
             if k in d:
                 state[k] = d[k]
     except Exception as e:
@@ -1048,6 +1050,11 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                         "reset": prev.get("reset", ""),
                         "tested": stamp(),
                     }
+                # Hataya dusen model artik "iyi" sayilmaz.
+                if state.get("last_good_key") == ref_k:
+                    state["last_good_key"] = ""
+                    state["last_good_at"] = ""
+                save_state()
 
         # Medya ihtiyaci: hata aninda yakalanan mesajda (varsa) dosya eki var mi?
         _p = state.get("pending_retry") or {}
@@ -1074,18 +1081,33 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
         skipped_keys = []
         skipped_set = set()
 
-        # 1) Hazir tampon model varsa onu aninda kullan (probe bekleme yok).
+        # 0) Az once calisan model hala gecerliyse onu tekrar test etme, dogrudan kullan.
+        ready_keys = []
+        lg_key = state.get("last_good_key", "")
+        if lg_key and lg_key not in ready_keys:
+            ready_keys.append(lg_key)
         buf_key = state.get("buffer_key", "")
-        if buf_key:
-            buf_model = next((m for m in order if mkey(m) == buf_key), None)
-            buf_res = state["results"].get(buf_key, {})
-            if buf_model and buf_res.get("kind") == "ok" and not recent_failure(buf_key):
-                winner = buf_model
+        if buf_key and buf_key not in ready_keys:
+            ready_keys.append(buf_key)
+
+        for rk in ready_keys:
+            rm = next((m for m in order if mkey(m) == rk), None)
+            rres = state["results"].get(rk, {})
+            if rm and rres.get("kind") == "ok" and not recent_failure(rk):
+                # Tazelik kontrolu (kota cache suresi)
+                try:
+                    t = datetime.strptime(rres["tested"], "%Y-%m-%d %H:%M:%S")
+                    if (datetime.now() - t).total_seconds() >= QUOTA_CACHE_SECONDS:
+                        continue
+                except Exception:
+                    pass
+                winner = rm
                 with state_lock:
                     state["done"] = 1
                     state["total"] = 1
-                    state["note"] = reason + " → Hazır tampon model seçiliyor..."
+                    state["note"] = reason + " → Hazır model seçiliyor..."
                     save_state()
+                break
 
         # 2) Tampon yoksa siradaki modelleri hizli dene.
         if not winner:
@@ -1119,6 +1141,9 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                         with state_lock:
                             state["buffer_key"] = mkey(m)
                             state["buffer_ready_at"] = stamp()
+                            state["last_good_key"] = mkey(m)
+                            state["last_good_at"] = stamp()
+                            save_state()
                         break
                 if winner or stop_flag.is_set():
                     break
@@ -1154,6 +1179,9 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                         with state_lock:
                             state["buffer_key"] = mkey(m)
                             state["buffer_ready_at"] = stamp()
+                            state["last_good_key"] = mkey(m)
+                            state["last_good_at"] = stamp()
+                            save_state()
                         break
 
         if temp:
@@ -1229,6 +1257,8 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                 state["winner"] = wk
                 state["primary_sid"] = applied[-1]
                 state["watch_model"] = wk
+                state["last_good_key"] = wk
+                state["last_good_at"] = stamp()
                 # Tampon tuketildiyse temizle; watcher siradaki 1 modeli tekrar hazirlar.
                 if state.get("buffer_key") == wk:
                     state["buffer_key"] = ""
@@ -1337,11 +1367,7 @@ def prewarm_buffer():
                 p, i = wk.split("::", 1)
                 ref = {"providerID": p, "id": i}
 
-        cands = candidates_for(models, ref, need_media=need_media) if ref.get("id") else ordered_models(models)
-        if need_media and not ref.get("id"):
-            media_cands = [m for m in cands if supports_media(m)]
-            if media_cands:
-                cands = media_cands
+        cands = candidates_for(models, ref) if ref.get("id") else ordered_models(models)
         # Zaten calisan/buffer olan modeli atla
         target = None
         for m in cands:
@@ -1385,6 +1411,8 @@ def prewarm_buffer():
             if res["kind"] == "ok":
                 state["buffer_key"] = res["key"]
                 state["buffer_ready_at"] = stamp()
+                state["last_good_key"] = res["key"]
+                state["last_good_at"] = stamp()
             else:
                 # Bu model olmadiysa buffer'i temizle; sonraki dongude digerine bakilir
                 if state.get("buffer_key") == res["key"]:
@@ -1576,6 +1604,10 @@ def watcher_loop():
                     # Hata aninda son kullanici mesajini yakala: revert sonrasi kaybolmasin.
                     capture_pending_retry(trigger[0], trigger[2])
                     failover(sid=trigger[0], reason=trigger[1], trigger_created=trigger[2])
+                    # Failover sonrasi yedek modeli hemen hazirla (cooldown beklemeden).
+                    global last_prewarm_at
+                    last_prewarm_at = 0
+                    maybe_prewarm()
                 else:
                     # Limit gelince hizli gecis icin siradaki 1 modeli hazir tut.
                     maybe_prewarm()
