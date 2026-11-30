@@ -121,6 +121,8 @@ I18N = {
         "col_action": "İşlem",
         "save_order": "💾 Sıralamayı Kaydet",
         "reset_order": "↺ Varsayılan",
+        "move_up": "Yukarı taşı",
+        "move_down": "Aşağı taşı",
         "no_model": "Model bulunamadı",
         "backup": "+{n} yedek",
         "sessions_title": "👁 İzlenen sohbetler",
@@ -190,6 +192,8 @@ I18N = {
         "col_action": "Action",
         "save_order": "💾 Save order",
         "reset_order": "↺ Reset",
+        "move_up": "Move up",
+        "move_down": "Move down",
         "no_model": "No models found",
         "backup": "+{n} backup",
         "sessions_title": "👁 Watched chats",
@@ -1854,12 +1858,17 @@ def db_quota_errors():
 CSS = """
 <style>
 body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
-.card{background:#0f172a;border:1px solid #1e293b;border-radius:16px;padding:18px;margin-bottom:16px}
+.card{background:linear-gradient(180deg,#111d33,#0d1729);border:1px solid #223049;border-radius:18px;padding:18px;margin-bottom:16px;box-shadow:0 12px 34px rgba(2,6,23,.55)}
+.card.hero{border-color:#155e75;box-shadow:0 16px 44px rgba(8,145,178,.10)}
+.card h1,.card h2{letter-spacing:-.01em}
+.card h1{text-shadow:0 0 24px rgba(34,211,238,.25)}
 th{text-align:left;color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:8px 12px}
 td{padding:9px 12px;border-bottom:1px solid #1e293b;font-size:13px;vertical-align:top}
 tr:hover{background:#1e293b55}
 .btn{background:#0e7490;color:#fff;border:none;padding:9px 16px;border-radius:999px;font-weight:600;cursor:pointer;font-size:13px}
-.btn:hover{background:#0891b2}
+.btn:hover{background:#0891b2;transform:translateY(-1px);box-shadow:0 6px 16px rgba(8,145,178,.25)}
+.btn:active{transform:translateY(0)}
+.btn{transition:background .15s,transform .12s,box-shadow .15s}
 .btn.sm{padding:5px 11px;font-size:11px}
 .btn.red{background:#9f1239}.btn.red:hover{background:#be123c}
 .btn.green{background:#166534}.btn.green:hover{background:#15803d}
@@ -1877,12 +1886,29 @@ tr:hover{background:#1e293b55}
 .drag-item:hover{background:#1e293b55}
 .drag-item.dragging{opacity:.4;background:#1e293b}
 .drag-item.drag-over{background:#164e63;border-top:2px solid #22d3ee}
-.drag-handle{color:#64748b;cursor:grab;font-size:16px;user-select:none}
+.drag-handle{color:#64748b;cursor:grab;font-size:16px;user-select:none;touch-action:none;padding:6px 2px}
+.reorder-btns{display:flex;flex-direction:column;gap:2px;flex:none}
+.reorder-btn{width:30px;height:26px;line-height:1;border:1px solid #334155;background:#1e293b;color:#94a3b8;border-radius:8px;cursor:pointer;font-size:10px;padding:0}
+.reorder-btn:hover:not(:disabled){background:#164e63;color:#67e8f9;border-color:#0e7490}
+.reorder-btn:disabled{opacity:.28;cursor:default}
 .prio-num{background:#1e293b;color:#67e8f9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;min-width:28px;text-align:center}
 .score-pill{border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700;min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
 .score-pill.hi{background:#052e16;color:#4ade80;border:1px solid #166534}
 .score-pill.mid{background:#422006;color:#fbbf24;border:1px solid #854d0e}
 .score-pill.lo{background:#450a0a;color:#f87171;border:1px solid #991b1b}
+@media(max-width:640px){
+  body{padding:12px}
+  .card{padding:14px;border-radius:14px}
+  .card h1{font-size:21px}
+  .card h2{font-size:15px}
+  .btn{min-height:38px;padding:8px 14px}
+  .btn.sm{min-height:34px;padding:6px 10px}
+  .reorder-btn{width:40px;height:34px;font-size:13px}
+  .drag-item{flex-wrap:wrap;gap:7px;padding:10px}
+  .drag-item>span:nth-child(3){flex-basis:100%;order:3}
+  .filter{padding:8px 12px;min-height:36px}
+  .smalltable td,.smalltable th{white-space:nowrap}
+}
 </style>
 """
 
@@ -1973,10 +1999,65 @@ function initDrag(){
     });
   });
 }
+// Dokunmatik surukleme: sadece tutamac kullanilir; sayfa kaydirma bozulmaz.
+// Fare kullaniclari icin HTML5 drag DROP asagida kalir.
+let touchSrc=null;
+function initTouchDrag(){
+  const list=document.getElementById('orderList');
+  if(!list||document._ocdTouchDrag)return;
+  document._ocdTouchDrag=true;
+  list.querySelectorAll('.drag-handle').forEach(h=>{
+    h.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='mouse')return;
+      touchSrc=h.closest('.drag-item');
+      if(!touchSrc)return;
+      touchSrc.classList.add('dragging');
+      e.preventDefault();
+    });
+  });
+  document.addEventListener('pointermove',e=>{
+    if(!touchSrc)return;
+    e.preventDefault();
+    const under=document.elementFromPoint(e.clientX,e.clientY);
+    const item=under&&under.closest('.drag-item');
+    if(item&&item!==touchSrc){
+      const r=item.getBoundingClientRect();
+      if(e.clientY<r.top+r.height/2)list.insertBefore(touchSrc,item);
+      else list.insertBefore(touchSrc,item.nextSibling);
+    }
+  });
+  const end=()=>{
+    if(!touchSrc)return;
+    touchSrc.classList.remove('dragging');
+    touchSrc=null;
+    renumber();
+  };
+  document.addEventListener('pointerup',end);
+  document.addEventListener('pointercancel',end);
+}
+function moveItem(btn,dir){
+  const list=document.getElementById('orderList');
+  if(!list)return;
+  const item=btn.closest('.drag-item');
+  if(!item)return;
+  const items=[...list.querySelectorAll('.drag-item')];
+  const i=items.indexOf(item), j=i+dir;
+  if(i<0||j<0||j>=items.length)return;
+  if(dir<0)list.insertBefore(item,items[j]);
+  else list.insertBefore(item,items[j].nextSibling);
+  renumber();
+}
 function renumber(){
   const list=document.getElementById('orderList');
   if(!list)return;
-  list.querySelectorAll('.drag-item').forEach((it,i)=>{const n=it.querySelector('.prio-num');if(n)n.textContent=i+1;});
+  const items=[...list.querySelectorAll('.drag-item')];
+  items.forEach((it,i)=>{
+    const n=it.querySelector('.prio-num');
+    if(n)n.textContent=i+1;
+    const up=it.querySelector('[data-move="-1"]'), down=it.querySelector('[data-move="1"]');
+    if(up)up.disabled=i===0;
+    if(down)down.disabled=i===items.length-1;
+  });
 }
 function getOrder(){
   const list=document.getElementById('orderList');
@@ -1991,8 +2072,8 @@ function resetOrder(){
   const st=document.getElementById('orderStatus');
   post('/api/modelorder',{order:[]},()=>{if(st)st.textContent=T.order_default;setTimeout(()=>location.reload(),800);});
 }
-document.addEventListener('DOMContentLoaded',()=>{initDrag();});
-setTimeout(initDrag,300);
+document.addEventListener('DOMContentLoaded',()=>{initDrag();initTouchDrag();});
+setTimeout(()=>{initDrag();initTouchDrag();},300);
 """
 
 
@@ -2039,7 +2120,9 @@ def render(lang="tr"):
         mid = m.get("id", "")
         alt_counts[mid] = alt_counts.get(mid, 0) + 1
     order_items = ""
-    for i, m in enumerate(dedupe_models(ordered)):
+    unique_models = dedupe_models(ordered)
+    last_idx = len(unique_models) - 1
+    for i, m in enumerate(unique_models):
         mid = m.get("id", "")
         score = score_for(m)
         pname = provider_label(m.get("providerID", ""))
@@ -2058,6 +2141,10 @@ def render(lang="tr"):
           <span class="badge info" style="font-size:9px">{esc(pname)}</span>
           {alt_badge}
           <span class="score-pill {score_cls}" title="{esc(tr(lang, 'score_note'))}">{score}<span style="font-size:9px;opacity:.7">/100</span></span>
+          <span class="reorder-btns">
+            <button class="reorder-btn" data-move="-1" title="{esc(tr(lang, 'move_up'))}" onclick="moveItem(this,-1)" {'disabled' if i == 0 else ''}>▲</button>
+            <button class="reorder-btn" data-move="1" title="{esc(tr(lang, 'move_down'))}" onclick="moveItem(this,1)" {'disabled' if i == last_idx else ''}>▼</button>
+          </span>
         </div>"""
     if not order_items:
         order_items = f'<div class="dim" style="padding:12px">{tr(lang, "no_model")}</div>'
@@ -2184,13 +2271,13 @@ def render(lang="tr"):
     html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{tr(lang, "title")}</title>{CSS}</head>
-    <body style="background:#020617;color:#e2e8f0;margin:0;padding:26px">
+    <body style="background:radial-gradient(900px 520px at 12% -8%,#0e749033,transparent 62%),radial-gradient(800px 480px at 100% -4%,#4f46e52e,transparent 60%),#020617;color:#e2e8f0;margin:0;padding:26px;min-height:100vh">
     <div style="max-width:1150px;margin:0 auto">
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px">
         <a class="btn sm {lang_btn}" href="?lang=tr" onclick="setLang('tr')">🇹🇷 Türkçe</a>
         <a class="btn sm {lang_btn_en}" href="?lang=en" onclick="setLang('en')">🇬🇧 English</a>
       </div>
-      <div class="card">
+      <div class="card hero">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
           <div>
             <h1 style="color:#22d3ee;font-size:26px;margin:0">{tr(lang, "h1")}</h1>
