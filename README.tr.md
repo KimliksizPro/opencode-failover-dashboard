@@ -2,6 +2,8 @@
 
 [![Türkçe](https://img.shields.io/badge/T%C3%BCrk%C3%A7e%20%F0%9F%87%B9%F0%9F%87%B7-README-green)](README.tr.md) [![English](https://img.shields.io/badge/English%20%F0%9F%87%AC%F0%9F%87%A7-README-green)](README.md) [![Telegram](https://img.shields.io/badge/Telegram-%F0%9F%92%AC%20yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
 
+[![💻 Windows EXE indir](https://img.shields.io/badge/Windows-EXE%20indir-0078D4?logo=windows&logoColor=white)](https://github.com/balyiyen/opencode-failover-dashboard/releases/download/v1.0/OpenCode.Dashboard.exe) [![📱 Android APK indir](https://img.shields.io/badge/Android-APK%20indir-3DDC84?logo=android&logoColor=white)](https://github.com/balyiyen/opencode-failover-dashboard/releases/download/v1.0/OpenCode.Panel.apk)
+
 [OpenCode](https://opencode.ai) için yerel panel: sohbetlerinizdeki model kota, rate limit, API anahtarı veya başka bir sağlayıcı hatasına takıldığında otomatik olarak sıradaki çalışan modele geçer.
 
 Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuyla konuşur; verilerinizi üçüncü taraf bir servise asla göndermez.
@@ -46,13 +48,13 @@ Yollar ve süreç yönetimi Windows'a özeldir. Çekirdek API mantığı taşın
 
 ### 🖱️ Tek tıkla Windows (EXE)
 
-`dist/OpenCode Dashboard.exe` dosyasını indirip **çift tıklayın**. Python kurulumu, komut satırı veya bağımlılık gerekmez; panel tarayıcıyı kendisi açar ve telefon erişimi (LAN) hazır gelir. Durum dosyası EXE'nin yanında tutulur.
+[Son sürüm v1.0 EXE](https://github.com/balyiyen/opencode-failover-dashboard/releases/download/v1.0/OpenCode.Dashboard.exe) dosyasını indirip **çift tıklayın**. Python kurulumu, komut satırı veya bağımlılık gerekmez; panel tarayıcıyı kendisi açar, OpenCode kapalıysa onu da başlatır ve telefon erişimi (LAN) hazır gelir. Durum dosyası EXE'nin yanında tutulur.
 
 Kaynak koddan yeniden derlemek isterseniz: `python -m PyInstaller --onefile --noconsole --name "OpenCode Dashboard" --icon docs/app_icon.ico dashboard_app.py`.
 
 ### 📲 Telefon (APK)
 
-`dist/OpenCode Panel.apk` dosyasını telefona indirip açın; "Bilinmeyen kaynaklardan yükleme" izni verip kurun. İlk açılışta PC'nin adresi sorulur (paneldeki 📲 düğmesinden QR ile de öğrenebilirsiniz); örn. `http://192.168.1.130:8089`. Adres menüden değiştirilebilir. PC'de dashboard'un açık ve aynı Wi-Fi'de olduğundan emin olun.
+[Son sürüm v1.0 APK](https://github.com/balyiyen/opencode-failover-dashboard/releases/download/v1.0/OpenCode.Panel.apk) dosyasını telefona indirip açın; "Bilinmeyen kaynaklardan yükleme" izni verip kurun. İlk açılışta PC'nin adresi sorulur (paneldeki 📲 düğmesinden QR ile de öğrenebilirsiniz); örn. `http://192.168.1.130:8089`. Adres menüden değiştirilebilir. PC'de dashboard'un açık ve aynı Wi-Fi'de olduğundan emin olun.
 
 APK hata ayıklama anahtarıyla imzalıdır (Play Store için sürüm imzası gerekir). Kurulum istemiyorsanız panelde **📲 Telefondan aç** ile QR okutup tarayıcıdan **Ana ekrana ekle** de kullanabilirsiniz.
 
