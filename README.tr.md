@@ -14,9 +14,9 @@ Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuy
 
 ## ✨ Özellikler
 
-- 🔁 **Otomatik failover** – tüm son sohbetleri izler. Bir model hata verince, sizin belirlediğiniz sıradaki sıradaki model boş bir oturumda test edilir ve hataya düşen sohbete uygulanır (modeli elle seçmiş olsanız bile).
+- 🔁 **Otomatik failover** – tüm son sohbetleri izler. Bir model hata verince, sizin belirlediğiniz sıradaki model boş bir oturumda test edilir ve hataya düşen sohbete uygulanır (modeli elle seçmiş olsanız bile). Gönderim öncesi veya hata yokken modeliniz değiştirilmez.
 - 📨 **Gerçek yeniden deneme, kopya değil** – kota/limit hatasında yanıtlanmamış son kullanıcı mesajı geri alınır (revert) ve yeni modelle yeniden gönderilir. Tamamlanmış mesajlar asla tekrar gönderilmez. Failover sürerken siz daha yeni bir mesaj gönderdiyseniz eski mesaj tekrar gönderilmez.
-- 🖼️ **Medya farkında model seçimi** – taslakta fotoğraf, ses veya video eki varsa, panel gönder tuşuna basmadan ÖNCE medya destekleyen ilk modeli seçer. Böylece "görseli göremiyorum" deyip token harcayan modeller engellenir. Prompt'u asla sizin yerinize göndermez.
+- 🖼️ **Medyaya duyarlı failover** – hata alan mesajda fotoğraf, ses veya video eki varsa sıradaki model yalnızca medya destekleyenlerden seçilir. Gönder tuşuna basmadan önce modeliniz değiştirilmez; önce manuel seçtiğiniz model denenir.
 - 🏷️ **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
 - 🧠 **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
 - ⚡ **Hazır yedek havuzu** – son 30 dk içinde çalışan modeller probe yapılmadan anında kullanılır; ikinci yedek arka planda hazırlanır. Hata taraması ~3 sn'de bir çalışır; cooldown diğer sohbetlerdeki yeni hataları bekletmez.
@@ -79,11 +79,13 @@ start "" pythonw opencode_dashboard.py
 
 Panel yalnızca kendi oluşturduğu geçici oturumları siler; sohbetlerinizi silmez.
 
-## Medya algılama
+## Medya ve model seçimi
 
-OpenCode gönderilmemiş taslakları `%APPDATA%\ai.opencode.desktop\drafts.sqlite` içinde tutar. Panel bu dosyayı salt-okunur okuyarak oturum taslaklarındaki görsel/ses/video eklerini arar. Geçerli model bu girdi türünü kabul edemiyorsa, sohbeti sıranızdaki ilk medya destekleyen modele geçirir. Prompt yazma alanınızda kalır; gönder tuşuna hâlâ siz basarsınız.
+Panel mesaj gönderilirken modelinizi **değiştirmez**. Model yalnızca gerçek bir hata (kota, rate limit, 400 vb.) alındığında değişir; yani manuel seçtiğiniz modeli önce siz denersiniz.
 
-Henüz bir oturuma bağlanmamış taslaklar (örneğin yepyeni bir sekme) bir sohbet modeliyle eşlenemez; oturum oluşana kadar yok sayılır.
+Hata alan mesajda görsel/ses/video eki varsa failover yalnızca medya destekleyen modeller arasından seçim yapar. Seçilen model ekli mesajı yine kabul etmezse panel aynı çalışmada sıradaki medya destekleyen modele geçer; sizden işlem beklemez.
+
+Failover sürerken elle başka bir model seçerseniz panel bu seçimi korur ve otomatik değişiklik yapmaz. Geçmiş bir tura ait eski hata, yeni gönderdiğiniz mesajın modelini asla değiştirmez.
 
 ## 🔒 Ağ erişimi ve güvenlik
 

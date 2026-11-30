@@ -20,15 +20,16 @@ OpenCode server and never sends your data to a third-party service.
 
 - 🔁 **Automatic failover** – watches every recent chat. When a model fails, the
   next model in your order is tested in a throwaway session and applied to the
-  chat that failed (even if you picked the model manually).
+  chat that failed (even if you picked the model manually). Your model is never
+  changed before sending or when there is no error.
 - 📨 **Real retry, not a duplicate** – on a quota/limit error the last
   *unanswered* user message is reverted and re-sent with the new model.
   Completed messages are never re-sent. If you send a newer message while a
   failover is running, the old message is not re-sent.
-- 🖼️ **Media-aware model selection** – if a draft contains an image, audio, or
-  video attachment, the dashboard picks the first media-capable model *before*
-  you press send. This avoids models that silently answer "I can't see the
-  image" and waste tokens. The dashboard never sends the prompt for you.
+- 🖼️ **Media-aware failover** – when the failed message contains an image,
+  audio, or video attachment, only media-capable models are considered. Your
+  model is not switched before you press send; the model you picked is tried
+  first.
 - 🏷️ **Quality scores** – each model shows an estimated 0–100 coding quality score.
   Drag and drop to change the failover order.
 - 🧠 **Quota memory** – a model that hit its quota is skipped for the rest of
@@ -121,17 +122,20 @@ start "" pythonw opencode_dashboard.py
 The dashboard only deletes the temporary sessions it creates itself. It does
 not delete your chats.
 
-## Media detection
+## Media and model selection
 
-OpenCode stores unsent drafts in
-`%APPDATA%\ai.opencode.desktop\drafts.sqlite`. The dashboard reads this file
-read-only and looks for image/audio/video attachments in session drafts. If the
-current model cannot accept that input type, it switches the chat to the first
-media-capable model in your order. The prompt stays in your composer; you still
-press send.
+The dashboard does **not** change your model while you are sending a message. A
+model is only replaced after a real error (quota, rate limit, 400, etc.), so the
+model you picked manually is tried first.
 
-Drafts that are not attached to a session yet (for example a brand-new tab)
-cannot be mapped to a chat model and are ignored until the session exists.
+If the failed message contains an image/audio/video attachment, failover only
+considers media-capable models. If the chosen model rejects the attachment as
+well, the dashboard immediately moves to the next media-capable model in the
+same run instead of getting stuck.
+
+If you pick another model while failover is running, that choice is kept and no
+automatic change is made. An error from an older turn never overrides the model
+of a newly sent message.
 
 ## 🔒 Network exposure and security
 

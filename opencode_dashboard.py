@@ -45,7 +45,6 @@ def _find_cli():
 
 
 CLI = _find_cli()
-DRAFTS_DB = os.path.join(os.environ.get("APPDATA", ""), "ai.opencode.desktop", "drafts.sqlite")
 MEDIA_POLL_SECONDS = 1.0
 SERVICE_JSON = os.path.join(os.environ.get("USERPROFILE", ""), ".config", "opencode", "service.json")
 DB = os.path.join(os.environ.get("USERPROFILE", ""), ".local", "share", "opencode", "opencode.db")
@@ -340,7 +339,6 @@ state = {
     "last_good_at": "",
     "model_failures": {},
     "pending_retry": {},
-    "media_switch": {},
 }
 state_lock = threading.Lock()
 last_tab_ping = 0
@@ -586,7 +584,7 @@ def load_state():
         for k in ["results", "winner", "finished", "watch_enabled", "primary_sid", "watch_model",
                   "watch_last_check", "cooldown_until", "failovers", "session_baselines",
                   "handled_errors", "tab_ping", "model_order", "buffer_key", "buffer_ready_at",
-                  "pending_retry", "media_switch", "last_good_key", "last_good_at",
+                  "pending_retry", "last_good_key", "last_good_at",
                   "model_failures"]:
             if k in d:
                 state[k] = d[k]
@@ -780,6 +778,25 @@ def recent_failure(key):
         return False
 
 
+def mark_model_failed(model, reason=""):
+    """Yeniden gonderimde hata veren modeli kisa sure havuzdan cikar."""
+    key = mkey(model)
+    with state_lock:
+        state.setdefault("model_failures", {})[key] = time.time()
+        r = state["results"].get(key)
+        if r and r.get("kind") == "ok":
+            r.update({
+                "kind": "other",
+                "label": "🔴 Hata",
+                "detail": (reason or "Yeniden gönderimde hata verdi")[:200],
+                "tested": stamp(),
+            })
+        if state.get("last_good_key") == key:
+            state["last_good_key"] = ""
+            state["last_good_at"] = ""
+        save_state()
+
+
 def fresh_ok(key):
     """Model son 30 dk icinde gercekten calistigi dogrulandi mi?
 
@@ -941,87 +958,6 @@ def apply_model(sid, model):
         except Exception:
             continue
     return False
-
-
-def draft_media_sessions():
-    """Gonderilmemis taslakta medya eki olan oturumlari bulur (drafts.sqlite).
-
-    OpenCode taslagi ve ekleri mesaj gonderilmeden once burada tutar.
-    """
-    path = DRAFTS_DB
-    if not path or not os.path.exists(path):
-        return {}
-    try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
-        try:
-            rows = con.execute(
-                "select key, value from document where key like '%:session:%:prompt'"
-            ).fetchall()
-        finally:
-            con.close()
-    except Exception:
-        return {}
-    out = {}
-    for key, value in rows:
-        try:
-            sid = str(key).split(":session:", 1)[1].split(":prompt", 1)[0]
-            if not sid.startswith("ses_"):
-                continue
-            data = json.loads(value)
-            media = []
-            for part in data.get("prompt") or []:
-                if not isinstance(part, dict):
-                    continue
-                mime = str(part.get("mime") or "")
-                if part.get("type") == "image" or mime.startswith(("image/", "audio/", "video/")):
-                    media.append(str(part.get("filename") or part.get("id") or mime or "medya"))
-            if media:
-                out[sid] = media
-        except Exception:
-            continue
-    return out
-
-
-def auto_media_model():
-    """Taslakta medya varsa, mesaj GONDERILMEDEN once medya destekleyen modeli secer.
-
-    Medya desteklemeyen modeller hata vermiyor; "goremiyorum" deyip token harcamaya
-    devam ediyor. Bu yuzden secim taslak asamasinda yapilir. Gonderimi kullanici yapar.
-    """
-    drafts = draft_media_sessions()
-    if not drafts or state.get("running"):
-        return
-    try:
-        models = get_models()
-    except Exception:
-        return
-    if not models:
-        return
-    for sid, names in drafts.items():
-        # Ayni taslak icin ikinci kez HTTP istegi atma.
-        sig = sid + "|" + ",".join(sorted(names))
-        prev = state.get("media_switch") or {}
-        if prev.get("sig") == sig and prev.get("to"):
-            continue
-        ref = current_model(sid)
-        if not ref.get("id"):
-            continue
-        cur = next((m for m in models if mkey(m) == refkey(ref)), None)
-        if cur and supports_media(cur):
-            continue
-        cands = candidates_for(models, ref, need_media=True)
-        fresh = [m for m in cands if not recent_failure(mkey(m))]
-        cands = fresh or cands
-        if not cands:
-            continue
-        winner = cands[0]
-        if not apply_model(sid, winner):
-            continue
-        with state_lock:
-            state["media_switch"] = {
-                "sid": sid, "sig": sig, "to": mkey(winner), "time": stamp(),
-            }
-            save_state()
 
 
 def get_last_user_text(sid):
@@ -1254,7 +1190,11 @@ def revert_and_resend(sid, user_text, winner, revert_if_match=True, files=None, 
                 })
             if send_files:
                 body["files"] = send_files
-        r = api("POST", f"/api/session/{sid}/prompt", body, timeout=20)
+        try:
+            r = api("POST", f"/api/session/{sid}/prompt", body, timeout=20)
+        except ApiError:
+            # Model istegi aninda reddetti (or. medya desteklemiyor / 400).
+            return "failed"
         start = ((r.get("data") or {}).get("time") or {}).get("created") or now_ms()
 
         # 4. Yeni yaniti bekle (max 60s)
@@ -1269,7 +1209,8 @@ def revert_and_resend(sid, user_text, winner, revert_if_match=True, files=None, 
                     err = m.get("error") or {}
                     outcome = m.get("outcome", "")
                     if err or outcome == "failed":
-                        return False
+                        # Model mesaji kabul etmedi: failover siradaki adaya gecebilir.
+                        return "failed"
                     if outcome == "succeeded":
                         return True
             time.sleep(2)
@@ -1501,23 +1442,72 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None, 
         # Mesajda medya varsa yeni model medya desteklemek zorunda.
         need_media = bool(retry_files)
 
-        if winner:
-            # Hata alan sohbette: yarim/yanitsiz mesaj varsa revert + resend
-            if retry_text and revert_and_resend(sid, retry_text, winner, revert_if_match=True,
-                                                files=retry_files, captured_created=retry_created):
-                applied.append(sid)
-                resent = True
-            elif apply_model(sid, winner):
-                applied.append(sid)
-            if retry_text:
-                with state_lock:
-                    state["pending_retry"] = {}
-                    save_state()
+        # Kullanici failover surerken elle baska bir model sectiyse ona dokunma.
+        manual_override = False
+        if winner and not force:
+            try:
+                cur_now = current_model(sid)
+            except Exception:
+                cur_now = {}
+            now_key = refkey(cur_now) if cur_now.get("id") else ""
+            if now_key and now_key not in (refkey(ref), mkey(winner)):
+                manual_override = True
+
+        if winner and not manual_override:
+            tried = set()
+            for _attempt in range(3):
+                if not winner:
+                    break
+                tried.add(mkey(winner))
+                # Hata alan sohbette: yarim/yanitsiz mesaj varsa revert + resend
+                if retry_text:
+                    outcome = revert_and_resend(
+                        sid, retry_text, winner, revert_if_match=True,
+                        files=retry_files, captured_created=retry_created)
+                    if outcome == "failed":
+                        # Secilen model mesaji kabul etmedi (or. medya desteklemiyor):
+                        # hemen siradaki uygun modele gec, ayni modelde takilma.
+                        mark_model_failed(winner, reason)
+                        winner = None
+                        for cand in order:
+                            ck = mkey(cand)
+                            if ck in tried or recent_failure(ck):
+                                continue
+                            if need_media and not supports_media(cand):
+                                continue
+                            winner = cand
+                            break
+                        continue
+                    if outcome:
+                        applied.append(sid)
+                        resent = True
+                        break
+                if apply_model(sid, winner):
+                    applied.append(sid)
+                break
 
             # Acik sohbet (farkliysa) sadece model degistir
-            if open_sid and open_sid != sid:
+            if winner and open_sid and open_sid != sid:
                 if apply_model(open_sid, winner):
                     applied.append(open_sid)
+
+        if retry_text:
+            with state_lock:
+                state["pending_retry"] = {}
+                save_state()
+
+        # Yeniden gonderim basarisiz olduysa yeni hata da "islenmis" sayilsin:
+        # ayni mesaji 3 saniyede bir tekrar tekrar gonderme.
+        if retry_text and sid not in applied:
+            try:
+                tmsgs = api("GET", f"/api/session/{sid}/message", timeout=15).get("data") or []
+                tcreated = latest_error_created(tmsgs)
+            except Exception:
+                tcreated = 0
+            if tcreated:
+                with state_lock:
+                    state["handled_errors"][sid] = max(
+                        state["handled_errors"].get(sid, 0), tcreated)
 
         # Modeli degistirdigimiz sohbetlerdeki eski hata mesajlarini "islenmis" say.
         for t in applied:
@@ -1560,6 +1550,9 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None, 
                                            "applied": applied, "resent": resent})
             elif stop_flag.is_set():
                 note = "İşlem durduruldu."
+            elif manual_override:
+                note = (f"{reason} → kullanıcı bu arada başka bir model seçti; "
+                        "otomatik değişiklik yapılmadı, seçimin korundu.")
             else:
                 extra = f" ({len(skipped_keys)} model önce denendi, tekrar denendi)" if skipped_keys else ""
                 note = f"'{stitle}': {reason} → çalışan model bulunamadı{extra}."
@@ -1796,9 +1789,8 @@ def watcher_loop():
     last_full = 0.0
     while True:
         try:
-            # Taslakta medya belirdiyse mesaj gitmeden modeli degistir (her saniye).
-            if state["watch_enabled"] and not state["running"]:
-                auto_media_model()
+            # Kullanici mesaji gonderirken modeli ASLA otomatik degistirme.
+            # Model secimi sadece gercek bir hata goruldugunde (failover) yapilir.
 
             # Hata taramasi daha seyrek (WATCH_INTERVAL).
             if time.time() - last_full < WATCH_INTERVAL:
@@ -1860,16 +1852,27 @@ def watcher_loop():
                     err_created = latest_error_created(msgs)
                     already = state["handled_errors"].get(sid, 0)
                     if err_created > already:
+                        users = [m for m in msgs if m.get("type") == "user"]
+                        last_user_created = max(
+                            ((m.get("time") or {}).get("created", 0) for m in users),
+                            default=0)
+                        # Hata, en son kullanici mesajindan ONCE olustuysa eski tura
+                        # aittir. Kullanici o arada yeni bir mesaj gonderdiyse onu
+                        # ele gecirip modelini degistirme.
+                        if last_user_created and err_created < last_user_created:
+                            with state_lock:
+                                state["handled_errors"][sid] = max(already, err_created)
                         # Eski (10 dakikadan onceki) hatalara dokunma, ama isaretle.
-                        if now_ms() - err_created < 10 * 60 * 1000:
+                        elif now_ms() - err_created < 10 * 60 * 1000:
                             failure = next((m for m in msgs if is_failure(m)
                                             and (m.get("time") or {}).get("created", 0) == err_created), None)
                             label = explain_error((failure or {}).get("error") or {})[1] if failure else "🔴 Hata"
                             title = (s.get("title") or sid[:14])[:40]
                             trigger = (sid, f"{title}: {label}", err_created, s.get("model") or {})
                             break  # baseline'i ilerletme: islenene kadar tekrar denenir
-                        with state_lock:
-                            state["handled_errors"][sid] = max(already, err_created)
+                        else:
+                            with state_lock:
+                                state["handled_errors"][sid] = max(already, err_created)
 
                     base["updated"] = updated
                     base["last_created"] = max(base.get("last_created", 0), updated)
