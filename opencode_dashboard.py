@@ -159,7 +159,9 @@ I18N = {
         "no_chat": "Sohbet bulunamadı",
         "untitled": "(başlıksız)",
         "open_badge": "AÇIK",
-        "try_btn": "Dene",
+        "try_btn": "Test et",
+        "testing_btn": "⏳ Test ediliyor…",
+        "testing_toast": "{name} test ediliyor… Sonuç birkaç saniye içinde burada görünecek.",
         "free": "Ücretsiz",
         "paid": "Ücretli",
         "untested_badge": "⏭ Test edilmedi",
@@ -251,6 +253,8 @@ I18N = {
         "untitled": "(untitled)",
         "open_badge": "OPEN",
         "try_btn": "Test",
+        "testing_btn": "⏳ Testing…",
+        "testing_toast": "{name} is being tested… The result will appear here in a few seconds.",
         "free": "Free",
         "paid": "Paid",
         "untested_badge": "⏭ Not tested",
@@ -1971,6 +1975,8 @@ tr:hover{background:var(--hover)}
 .btn.red{background:#9f1239}.btn.red:hover{background:#be123c}
 .btn.green{background:#166534}.btn.green:hover{background:#15803d}
 .btn.ghost{background:var(--ghost);border:1px solid var(--border);color:var(--text)}.btn.ghost:hover{background:var(--hover)}
+.btn.testing{background:#0e7490;border-color:#0e7490;cursor:progress;animation:pulse .9s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:.55}to{opacity:1}}
 .badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;display:inline-block}
 .ok{background:#052e16;color:#4ade80;border:1px solid #166534}
 .bad{background:#450a0a;color:#fca5a5;border:1px solid #7f1d1d}
@@ -2070,13 +2076,13 @@ function setTheme(th){
   if(th!=='light'&&th!=='dark')th='dark';
   setTheme(th);
 })();
-function showToast(text){
+function showToast(text,sticky){
   const el=document.getElementById('toast');
   if(!el||!text)return;
   el.textContent=text;
   el.classList.add('show');
   clearTimeout(window._toastTimer);
-  window._toastTimer=setTimeout(()=>el.classList.remove('show'),7000);
+  window._toastTimer=setTimeout(()=>el.classList.remove('show'),sticky?120000:7000);
 }
 (function restoreToast(){
   let text='';
@@ -2179,7 +2185,14 @@ function post(url,body,cb){
 }
 function toggleWatch(){post('/api/watch',{},()=>location.reload());}
 function nextModel(){post('/api/next',{},()=>poll());}
-function testOne(k){post('/api/testone',{key:k},()=>poll());}
+function testOne(btn){
+  const key=btn.dataset.key,name=btn.dataset.name||key;
+  btn.disabled=true;
+  btn.classList.add('testing');
+  btn.textContent=T.testing_btn||'⏳';
+  showToast((T.testing_toast||'{name}').replace('{name}',name),true);
+  post('/api/testone',{key:key},()=>setTimeout(poll,600));
+}
 function stopTest(){post('/api/stop',{},()=>poll());}
 ping();
 setTimeout(poll,400);
@@ -2399,7 +2412,7 @@ def render(lang="tr"):
               <td><span class="badge info">{free}</span></td>
               <td><span class="score-pill {'hi' if score_for(m) >= 85 else ('mid' if score_for(m) >= 70 else 'lo')}">{score_for(m)}</span></td>
               <td>{cell}</td>
-              <td><button class="btn sm ghost" data-key="{esc(key)}" onclick="testOne(this.dataset.key)">{tr(lang, "try_btn")}</button></td>
+              <td><button class="btn sm ghost" data-key="{esc(key)}" data-name="{esc(m.get('name') or m.get('id') or key)}" onclick="testOne(this)">{tr(lang, "try_btn")}</button></td>
             </tr>"""
         cards += f"""
         <div class="card" data-provider-card="1">
@@ -2479,7 +2492,8 @@ def render(lang="tr"):
     lang_btn = "green" if lang == "tr" else "ghost"
     lang_btn_en = "green" if lang == "en" else "ghost"
     js_strings = {k: tr(lang, k) for k in ("stale_title", "stale_desc", "stale_close",
-                                           "last_op", "order_saved", "order_default", "close", "copied")}
+                                           "last_op", "order_saved", "order_default", "close", "copied",
+                                           "testing_btn", "testing_toast")}
 
     html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
