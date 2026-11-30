@@ -19,6 +19,8 @@ Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuy
 - 🧠 **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
 - ⚡ **Hazır yedek havuzu** – son 30 dk içinde çalışan modeller probe yapılmadan anında kullanılır; ikinci yedek arka planda hazırlanır. Hata taraması ~3 sn'de bir çalışır; cooldown diğer sohbetlerdeki yeni hataları bekletmez.
 - 🌐 **TR / EN arayüz** – panelin en üstündeki 🇹🇷/🇬🇧 butonları tüm görünür metinleri değiştirir; tercihiniz tarayıcıda saklanır. Hata etiketleri (kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası, zaman aşımı) sade ve seçili dilde gösterilir.
+- 🔎 **Arama ve akıllı filtre** – model veya sohbet arayın; sadece ücretsiz/medya destekleyen modelleri gösterin. 📊 Üstteki KPI şeridi ve geçiş zaman çizelgesi durumu bir bakışta verir.
+- 📱 **Mobil düzen** – telefonda sekmeli gezinme, ▲/▼ veya ☰ ile sıralama, büyük dokunma alanları. 🌙/☀️ tema seçici ve kısa bildirimler (toast) de var; tercihler tarayıcıda saklanır.
 - 📱 **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
 - 📦 **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.
 

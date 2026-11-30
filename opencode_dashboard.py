@@ -108,6 +108,21 @@ I18N = {
         "f_quota": "🔴 Kota dolu",
         "f_other": "⚠ Diğer hata",
         "f_untested": "⏭ Test edilmeyen",
+        "f_free": "Ücretsiz",
+        "f_media": "Medya destekleyen",
+        "search_placeholder": "Model veya sohbet ara...",
+        "kpi_working": "Çalışan model",
+        "kpi_quota": "Kota dolu",
+        "kpi_chats": "İzlenen sohbet",
+        "kpi_last_switch": "Son geçiş",
+        "no_switch": "Henüz yok",
+        "tab_chats": "Sohbetler",
+        "tab_models": "Modeller",
+        "tab_history": "Geçmiş",
+        "close": "Kapat",
+        "theme_light": "Açık tema",
+        "theme_dark": "Koyu tema",
+        "timeline_empty": "Geçiş kaydı yok",
         "order_title": "🎯 Model Sıralaması (sürükle-bırak)",
         "order_badge": "Tercih sırası",
         "order_desc": ("Sıralama yalnızca modele göre yapılır; sağlayıcı sıralama ölçütü değildir. "
@@ -179,6 +194,21 @@ I18N = {
         "f_quota": "🔴 Quota full",
         "f_other": "⚠ Other error",
         "f_untested": "⏭ Untested",
+        "f_free": "Free only",
+        "f_media": "Media capable",
+        "search_placeholder": "Search models or chats...",
+        "kpi_working": "Working models",
+        "kpi_quota": "Quota full",
+        "kpi_chats": "Watched chats",
+        "kpi_last_switch": "Last switch",
+        "no_switch": "None yet",
+        "tab_chats": "Chats",
+        "tab_models": "Models",
+        "tab_history": "History",
+        "close": "Close",
+        "theme_light": "Light theme",
+        "theme_dark": "Dark theme",
+        "timeline_empty": "No switch recorded",
         "order_title": "🎯 Model Priority (drag & drop)",
         "order_badge": "Preference order",
         "order_desc": ("Ordering is by model only; the provider is not a ranking factor. "
@@ -1857,45 +1887,79 @@ def db_quota_errors():
 
 CSS = """
 <style>
-body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
-.card{background:linear-gradient(180deg,#111d33,#0d1729);border:1px solid #223049;border-radius:18px;padding:18px;margin-bottom:16px;box-shadow:0 12px 34px rgba(2,6,23,.55)}
+:root{
+  --bg:#020617;--card1:#111d33;--card2:#0d1729;--border:#223049;--border2:#1e293b;
+  --text:#e2e8f0;--muted:#94a3b8;--panel:#020617;--btn:#0e7490;--btn-hover:#0891b2;
+  --ghost:#1e293b;--accent:#22d3ee;--accent2:#67e8f9;--shadow:rgba(2,6,23,.55);--hover:#1e293b55;
+}
+html[data-theme="light"]{
+  --bg:#f1f5f9;--card1:#ffffff;--card2:#f8fafc;--border:#cbd5e1;--border2:#e2e8f0;
+  --text:#0f172a;--muted:#475569;--panel:#f8fafc;--btn:#0891b2;--btn-hover:#0e7490;
+  --ghost:#e2e8f0;--accent:#0e7490;--accent2:#0369a1;--shadow:rgba(15,23,42,.10);--hover:#e2e8f080;
+}
+body{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  background:radial-gradient(900px 520px at 12% -8%,rgba(14,116,144,.20),transparent 62%),
+             radial-gradient(800px 480px at 100% -4%,rgba(79,70,229,.16),transparent 60%),var(--bg);
+  color:var(--text);margin:0;padding:26px;min-height:100vh;transition:background .25s,color .25s}
+.t-text{color:var(--text)}.t-muted{color:var(--muted)}
+.t-accent{color:var(--accent)}.t-cyan{color:var(--accent2)}.t-violet{color:#818cf8}
+.card{background:linear-gradient(180deg,var(--card1),var(--card2));border:1px solid var(--border);border-radius:18px;padding:18px;margin-bottom:16px;box-shadow:0 12px 34px var(--shadow)}
 .card.hero{border-color:#155e75;box-shadow:0 16px 44px rgba(8,145,178,.10)}
+html[data-theme="light"] .card.hero{border-color:#0891b2;box-shadow:0 12px 28px rgba(8,145,178,.12)}
 .card h1,.card h2{letter-spacing:-.01em}
-.card h1{text-shadow:0 0 24px rgba(34,211,238,.25)}
-th{text-align:left;color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:8px 12px}
-td{padding:9px 12px;border-bottom:1px solid #1e293b;font-size:13px;vertical-align:top}
-tr:hover{background:#1e293b55}
-.btn{background:#0e7490;color:#fff;border:none;padding:9px 16px;border-radius:999px;font-weight:600;cursor:pointer;font-size:13px}
-.btn:hover{background:#0891b2;transform:translateY(-1px);box-shadow:0 6px 16px rgba(8,145,178,.25)}
+.card h1{text-shadow:0 0 24px rgba(34,211,238,.18)}
+th{text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:8px 12px}
+td{padding:9px 12px;border-bottom:1px solid var(--border2);font-size:13px;vertical-align:top}
+tr:hover{background:var(--hover)}
+.btn{background:var(--btn);color:#fff;border:none;padding:9px 16px;border-radius:999px;font-weight:600;cursor:pointer;font-size:13px;transition:background .15s,transform .12s,box-shadow .15s}
+.btn:hover{background:var(--btn-hover);transform:translateY(-1px);box-shadow:0 6px 16px rgba(8,145,178,.25)}
 .btn:active{transform:translateY(0)}
-.btn{transition:background .15s,transform .12s,box-shadow .15s}
 .btn.sm{padding:5px 11px;font-size:11px}
 .btn.red{background:#9f1239}.btn.red:hover{background:#be123c}
 .btn.green{background:#166534}.btn.green:hover{background:#15803d}
-.btn.ghost{background:#1e293b;border:1px solid #334155}.btn.ghost:hover{background:#334155}
+.btn.ghost{background:var(--ghost);border:1px solid var(--border);color:var(--text)}.btn.ghost:hover{background:var(--hover)}
 .badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;display:inline-block}
 .ok{background:#052e16;color:#4ade80;border:1px solid #166534}
 .bad{background:#450a0a;color:#fca5a5;border:1px solid #7f1d1d}
 .warn{background:#422006;color:#fcd34d;border:1px solid #78350f}
 .info{background:#1e293b;color:#cbd5e1;border:1px solid #334155}
-.dim{color:#64748b;font-size:11px}
-.filter{padding:6px 13px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#94a3b8;cursor:pointer;font-size:12px}
+.dim{color:var(--muted);font-size:11px}
+.panel{background:var(--panel)}
+.filter{padding:6px 13px;border-radius:999px;border:1px solid var(--border);background:var(--panel);color:var(--muted);cursor:pointer;font-size:12px}
 .filter.on{background:#164e63;color:#67e8f9;border-color:#0e7490}
+.search{background:var(--panel);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:8px 14px;font-size:12px;min-width:210px;outline:none}
+.search:focus{border-color:#0e7490;box-shadow:0 0 0 3px rgba(14,116,144,.15)}
 .smalltable td,.smalltable th{padding:6px 10px}
-.drag-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #1e293b;cursor:grab;transition:background .15s,opacity .15s}
-.drag-item:hover{background:#1e293b55}
-.drag-item.dragging{opacity:.4;background:#1e293b}
+.drag-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border2);cursor:grab;transition:background .15s,opacity .15s}
+.drag-item:hover{background:var(--hover)}
+.drag-item.dragging{opacity:.4;background:var(--ghost)}
 .drag-item.drag-over{background:#164e63;border-top:2px solid #22d3ee}
-.drag-handle{color:#64748b;cursor:grab;font-size:16px;user-select:none;touch-action:none;padding:6px 2px}
+.drag-handle{color:var(--muted);cursor:grab;font-size:16px;user-select:none;touch-action:none;padding:6px 2px}
 .reorder-btns{display:flex;flex-direction:column;gap:2px;flex:none}
-.reorder-btn{width:30px;height:26px;line-height:1;border:1px solid #334155;background:#1e293b;color:#94a3b8;border-radius:8px;cursor:pointer;font-size:10px;padding:0}
+.reorder-btn{width:30px;height:26px;line-height:1;border:1px solid var(--border);background:var(--ghost);color:var(--muted);border-radius:8px;cursor:pointer;font-size:10px;padding:0}
 .reorder-btn:hover:not(:disabled){background:#164e63;color:#67e8f9;border-color:#0e7490}
 .reorder-btn:disabled{opacity:.28;cursor:default}
-.prio-num{background:#1e293b;color:#67e8f9;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;min-width:28px;text-align:center}
+.prio-num{background:var(--ghost);color:var(--accent2);border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;min-width:28px;text-align:center}
 .score-pill{border-radius:999px;padding:3px 9px;font-size:12px;font-weight:700;min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
 .score-pill.hi{background:#052e16;color:#4ade80;border:1px solid #166534}
 .score-pill.mid{background:#422006;color:#fbbf24;border:1px solid #854d0e}
 .score-pill.lo{background:#450a0a;color:#f87171;border:1px solid #991b1b}
+.kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px}
+.kpi b{display:block;font-size:22px;line-height:1.2;color:var(--text);font-variant-numeric:tabular-nums}
+.kpi span{font-size:11px;color:var(--muted)}
+.timeline{list-style:none;padding:0;margin:10px 0 0;border-left:2px solid var(--border);padding-left:14px}
+.timeline li{position:relative;margin:8px 0;font-size:12px;color:var(--muted)}
+.timeline li:before{content:"";position:absolute;left:-20px;top:4px;width:9px;height:9px;border-radius:50%;background:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.15)}
+.mobile-tabs{display:none;gap:6px;margin-bottom:12px}
+.mobile-tabs button{flex:1;background:var(--ghost);border:1px solid var(--border);color:var(--muted);border-radius:999px;padding:9px 6px;font-size:12px;cursor:pointer}
+.mobile-tabs button.on{background:#164e63;color:#67e8f9;border-color:#0e7490}
+#toast{position:fixed;right:18px;bottom:18px;z-index:99;max-width:min(380px,calc(100vw - 36px));
+  background:linear-gradient(180deg,#0f2942,#0b1729);border:1px solid #155e75;border-radius:14px;
+  padding:12px 44px 12px 14px;color:#e2e8f0;font-size:12px;box-shadow:0 18px 40px rgba(2,6,23,.6);
+  transform:translateY(20px);opacity:0;pointer-events:none;transition:transform .25s,opacity .25s}
+#toast.show{transform:translateY(0);opacity:1;pointer-events:auto}
+#toast button{position:absolute;right:8px;top:8px;background:none;border:none;color:#94a3b8;cursor:pointer;font-size:15px}
 @media(max-width:640px){
   body{padding:12px}
   .card{padding:14px;border-radius:14px}
@@ -1907,7 +1971,13 @@ tr:hover{background:#1e293b55}
   .drag-item{flex-wrap:wrap;gap:7px;padding:10px}
   .drag-item>span:nth-child(3){flex-basis:100%;order:3}
   .filter{padding:8px 12px;min-height:36px}
+  .kpi-grid{grid-template-columns:repeat(2,1fr)}
+  .search{width:100%;min-width:0;margin-top:8px}
+  .mobile-tabs{display:flex}
+  .mobile-section{display:none!important}
+  .mobile-section.active{display:block!important}
   .smalltable td,.smalltable th{white-space:nowrap}
+  #toast{right:12px;bottom:12px}
 }
 </style>
 """
@@ -1932,6 +2002,34 @@ function setLang(l){
     document.documentElement.lang=LANG;
   }
 })();
+function setTheme(th){
+  try{localStorage.setItem('ocd_theme',th);}catch(e){}
+  document.documentElement.setAttribute('data-theme',th);
+  document.querySelectorAll('[data-theme-btn]').forEach(b=>b.classList.toggle('on',b.dataset.themeBtn===th));
+}
+(function applyTheme(){
+  let th='dark';
+  try{th=localStorage.getItem('ocd_theme')||'dark';}catch(e){}
+  if(th!=='light'&&th!=='dark')th='dark';
+  setTheme(th);
+})();
+function showToast(text){
+  const el=document.getElementById('toast');
+  if(!el||!text)return;
+  el.textContent=text;
+  el.classList.add('show');
+  clearTimeout(window._toastTimer);
+  window._toastTimer=setTimeout(()=>el.classList.remove('show'),7000);
+}
+(function restoreToast(){
+  let text='';
+  try{text=sessionStorage.getItem('ocd_toast')||'';sessionStorage.removeItem('ocd_toast');}catch(e){}
+  if(text)setTimeout(()=>showToast(text),400);
+})();
+function setTab(name){
+  document.querySelectorAll('[data-tab-btn]').forEach(b=>b.classList.toggle('on',b.dataset.tabBtn===name));
+  document.querySelectorAll('.mobile-section').forEach(s=>s.classList.toggle('active',s.dataset.tab===name));
+}
 function markStale(){
   if(stale)return; stale=true;
   try{window.open('','_self');window.close();}catch(e){}
@@ -1958,17 +2056,51 @@ function poll(){
     }else{
       t.textContent=d.note||(d.finished?(T.last_op+' '+d.finished):'');
       document.getElementById('bar').style.width='0%';
-      if(d.just_finished) location.reload();
+      if(d.just_finished){
+        try{sessionStorage.setItem('ocd_toast',d.note||'');}catch(e){}
+        location.reload();
+      }
     }
     setTimeout(poll,1500);
   }).catch(()=>setTimeout(poll,4000));
 }
+let extras={free:false,media:false};
+function applyFilters(){
+  const q=(document.getElementById('searchInput')?.value||'').trim().toLocaleLowerCase();
+  document.querySelectorAll('tr[data-model-row]').forEach(r=>{
+    const kindOK=(filter==='all'||r.dataset.kind===filter);
+    const extraOK=(!extras.free||r.dataset.free==='1')&&(!extras.media||r.dataset.media==='1');
+    const queryOK=!q||(r.dataset.search||'').includes(q);
+    r.style.display=(kindOK&&extraOK&&queryOK)?'':'none';
+  });
+  document.querySelectorAll('tr[data-chat-row]').forEach(r=>{
+    r.style.display=(!q||(r.dataset.search||'').includes(q))?'':'none';
+  });
+  document.querySelectorAll('[data-provider-card]').forEach(card=>{
+    const rows=[...card.querySelectorAll('tr[data-model-row]')];
+    card.style.display=rows.some(r=>r.style.display!=='none')?'':'none';
+  });
+}
 function setFilter(f){
   filter=f;
-  document.querySelectorAll('.filter').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
-  document.querySelectorAll('tr[data-kind]').forEach(r=>{
-    r.style.display=(f==='all'||r.dataset.kind===f)?'':'none';
-  });
+  document.querySelectorAll('.filter[data-f]').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
+  applyFilters();
+}
+function toggleExtra(btn,name){
+  extras[name]=!extras[name];
+  btn.classList.toggle('on',extras[name]);
+  applyFilters();
+}
+function initFilters(){
+  if(document._ocdFilters)return;
+  document._ocdFilters=true;
+  const s=document.getElementById('searchInput');
+  if(s)s.addEventListener('input',applyFilters);
+  applyFilters();
+}
+function closeToast(){
+  const el=document.getElementById('toast');
+  if(el)el.classList.remove('show');
 }
 function post(url,body,cb){
   fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):'{}'})
@@ -2072,8 +2204,8 @@ function resetOrder(){
   const st=document.getElementById('orderStatus');
   post('/api/modelorder',{order:[]},()=>{if(st)st.textContent=T.order_default;setTimeout(()=>location.reload(),800);});
 }
-document.addEventListener('DOMContentLoaded',()=>{initDrag();initTouchDrag();});
-setTimeout(()=>{initDrag();initTouchDrag();},300);
+document.addEventListener('DOMContentLoaded',()=>{initDrag();initTouchDrag();initFilters();setTab('models');});
+setTimeout(()=>{initDrag();initTouchDrag();initFilters();},300);
 """
 
 
@@ -2135,7 +2267,7 @@ def render(lang="tr"):
           <span class="drag-handle">☰</span>
           <span class="prio-num">{i + 1}</span>
           <span style="flex:1;min-width:0">
-            <span style="color:#e2e8f0">{esc(m.get('name', mid))}</span>
+            <span class="t-text">{esc(m.get('name', mid))}</span>
             <span class="dim" style="font-family:monospace;font-size:11px;margin-left:6px">{esc(mid)}</span>
           </span>
           <span class="badge info" style="font-size:9px">{esc(pname)}</span>
@@ -2150,15 +2282,15 @@ def render(lang="tr"):
         order_items = f'<div class="dim" style="padding:12px">{tr(lang, "no_model")}</div>'
     order_card = f"""
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:8px">
-        <h2 style="color:#22d3ee;font-size:17px;margin:0">{tr(lang, "order_title")}</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border2);padding-bottom:10px;margin-bottom:8px">
+        <h2 class="t-accent" style="font-size:17px;margin:0">{tr(lang, "order_title")}</h2>
         <span class="badge info">{tr(lang, "order_badge")}</span>
       </div>
       <div class="dim" style="margin-bottom:10px">{tr(lang, "order_desc")}</div>
-      <div style="display:flex;align-items:center;gap:10px;padding:0 12px 6px;color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.05em">
+      <div class="t-muted" style="display:flex;align-items:center;gap:10px;padding:0 12px 6px;font-size:10px;text-transform:uppercase;letter-spacing:.05em">
         <span style="flex:1">{tr(lang, "col_model")}</span><span>{tr(lang, "col_provider")}</span><span style="min-width:52px;text-align:right">{tr(lang, "col_score")}</span>
       </div>
-      <div id="orderList" style="background:#020617;border-radius:12px;overflow:hidden">{order_items}</div>
+      <div id="orderList" class="panel" style="border-radius:12px;overflow:hidden">{order_items}</div>
       <div style="margin-top:10px;display:flex;gap:8px">
         <button class="btn sm" onclick="saveOrder()">{tr(lang, "save_order")}</button>
         <button class="btn sm ghost" onclick="resetOrder()">{tr(lang, "reset_order")}</button>
@@ -2184,21 +2316,24 @@ def render(lang="tr"):
                 if r.get("tested"):
                     cell += f'<div class="dim" style="margin-top:3px">{esc(r["tested"])}</div>'
             counts[kind] = counts.get(kind, 0) + 1
-            free = tr(lang, "free") if not m.get("cost") or all(
-                (c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in m.get("cost", [])) else tr(lang, "paid")
+            free_bool = not m.get("cost") or all(
+                (c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in m.get("cost", []))
+            free = tr(lang, "free") if free_bool else tr(lang, "paid")
+            media_bool = supports_media(m)
+            blob = esc(f"{m.get('name', '')} {m.get('id', '')}".lower())
             star = ' <span style="color:#4ade80">★</span>' if key == winner else ""
             rows += f"""
-            <tr data-kind="{kind}">
-              <td style="color:#e2e8f0">{esc(m.get('name'))}{star}<div class="dim" style="font-family:monospace">{esc(m.get('id'))}</div></td>
+            <tr data-kind="{kind}" data-model-row="1" data-free="{1 if free_bool else 0}" data-media="{1 if media_bool else 0}" data-search="{blob}">
+              <td class="t-text">{esc(m.get('name'))}{star}<div class="dim" style="font-family:monospace">{esc(m.get('id'))}</div></td>
               <td><span class="badge info">{free}</span></td>
               <td><span class="score-pill {'hi' if score_for(m) >= 85 else ('mid' if score_for(m) >= 70 else 'lo')}">{score_for(m)}</span></td>
               <td>{cell}</td>
               <td><button class="btn sm ghost" data-key="{esc(key)}" onclick="testOne(this.dataset.key)">{tr(lang, "try_btn")}</button></td>
             </tr>"""
         cards += f"""
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:4px">
-            <h2 style="color:#818cf8;font-size:17px;margin:0">🏢 {esc(provider_label(pid))}</h2>
+        <div class="card" data-provider-card="1">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border2);padding-bottom:10px;margin-bottom:4px">
+            <h2 class="t-violet" style="font-size:17px;margin:0">🏢 {esc(provider_label(pid))}</h2>
             <span class="badge info">{tr(lang, "models_n", n=len(mlist))}</span>
           </div>
           <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
@@ -2216,16 +2351,19 @@ def render(lang="tr"):
         mname = names.get(mk, m.get("id", "—"))
         is_primary = primary and s.get("id") == primary.get("id")
         mark = f' <span class="badge ok" style="font-size:9px">{tr(lang, "open_badge")}</span>' if is_primary else ""
-        sess_rows += f"""<tr>
-          <td style="color:#cbd5e1">{esc((s.get('title') or tr(lang, 'untitled'))[:46])}{mark}</td>
-          <td style="color:#67e8f9;font-family:monospace;font-size:11px">{esc(mname)}</td>
+        raw_title = (s.get('title') or tr(lang, 'untitled'))[:46]
+        title = esc(raw_title)
+        blob = esc(f"{raw_title} {mname}".lower())
+        sess_rows += f"""<tr data-chat-row="1" data-search="{blob}">
+          <td class="t-text">{title}{mark}</td>
+          <td class="t-cyan" style="font-family:monospace;font-size:11px">{esc(mname)}</td>
           <td class="dim">{fmt_ms((s.get('time') or {}).get('updated'))}</td>
         </tr>"""
 
     sess_card = f"""
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:6px">
-        <h2 style="color:#22d3ee;font-size:17px;margin:0">{tr(lang, "sessions_title")}</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border2);padding-bottom:10px;margin-bottom:6px">
+        <h2 class="t-accent" style="font-size:17px;margin:0">{tr(lang, "sessions_title")}</h2>
         <span class="badge ok">{tr(lang, "sessions_badge", n=len(recent))}</span>
       </div>
       <table class="smalltable" style="width:100%;border-collapse:collapse">
@@ -2237,13 +2375,13 @@ def render(lang="tr"):
     hist = ""
     if failovers:
         items = "".join(
-            f'<li style="margin-bottom:5px"><b style="color:#67e8f9">{esc(f["time"])}</b> — '
-            f'<b>{esc(f.get("session", ""))}</b>: {esc(names.get(f.get("from"), f.get("from")))} → '
+            f'<li><b class="t-cyan">{esc(f["time"])}</b> — '
+            f'<b class="t-text">{esc(f.get("session", ""))}</b>: {esc(names.get(f.get("from"), f.get("from")))} → '
             f'<b style="color:#4ade80">{esc(names.get(f.get("to"), f.get("to")))}</b> '
             f'<span class="dim">({esc(str(f.get("reason", ""))[:70])})</span></li>' for f in reversed(failovers))
-        hist = (f'<details class="card"><summary style="cursor:pointer;color:#67e8f9;font-size:13px">'
+        hist = (f'<details class="card"><summary class="t-cyan" style="cursor:pointer;font-size:13px">'
                 f'{tr(lang, "hist_title", n=len(failovers))}</summary>'
-                f'<ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>')
+                f'<ul class="timeline">{items}</ul></details>')
 
     qerr = db_quota_errors()
     qhtml = ""
@@ -2253,7 +2391,7 @@ def render(lang="tr"):
             for e in qerr[:8])
         qhtml = f"""<details class="card"><summary style="cursor:pointer;color:#fca5a5;font-size:13px">
         {tr(lang, "quota_hist", n=len(qerr))}</summary>
-        <ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>"""
+        <ul class="t-muted" style="font-size:12px;margin-top:10px">{items}</ul></details>"""
 
     if not api_ok:
         cards = f'<div class="card" style="color:#fca5a5">{tr(lang, "api_fail")}</div>'
@@ -2263,24 +2401,27 @@ def render(lang="tr"):
     watch_btn = tr(lang, "watch_off") if watching else tr(lang, "watch_on")
 
     note_text = localize_note(note, lang) or tr(lang, "idle_note")
+    last_switch = esc((failovers[-1].get("time") if failovers else "") or tr(lang, "no_switch"))
     lang_btn = "green" if lang == "tr" else "ghost"
     lang_btn_en = "green" if lang == "en" else "ghost"
     js_strings = {k: tr(lang, k) for k in ("stale_title", "stale_desc", "stale_close",
-                                           "last_op", "order_saved", "order_default")}
+                                           "last_op", "order_saved", "order_default", "close")}
 
     html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{tr(lang, "title")}</title>{CSS}</head>
-    <body style="background:radial-gradient(900px 520px at 12% -8%,#0e749033,transparent 62%),radial-gradient(800px 480px at 100% -4%,#4f46e52e,transparent 60%),#020617;color:#e2e8f0;margin:0;padding:26px;min-height:100vh">
+    <body>
     <div style="max-width:1150px;margin:0 auto">
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px">
         <a class="btn sm {lang_btn}" href="?lang=tr" onclick="setLang('tr')">🇹🇷 Türkçe</a>
         <a class="btn sm {lang_btn_en}" href="?lang=en" onclick="setLang('en')">🇬🇧 English</a>
+        <button class="btn sm ghost" data-theme-btn="dark" title="{esc(tr(lang, 'theme_dark'))}" onclick="setTheme('dark')">🌙</button>
+        <button class="btn sm ghost" data-theme-btn="light" title="{esc(tr(lang, 'theme_light'))}" onclick="setTheme('light')">☀️</button>
       </div>
       <div class="card hero">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
           <div>
-            <h1 style="color:#22d3ee;font-size:26px;margin:0">{tr(lang, "h1")}</h1>
+            <h1 class="t-accent" style="font-size:26px;margin:0">{tr(lang, "h1")}</h1>
             <div class="dim" style="margin-top:6px">{tr(lang, "desc")}</div>
           </div>
           <div style="display:flex;gap:8px">
@@ -2289,15 +2430,15 @@ def render(lang="tr"):
             <button class="btn red" onclick="stopTest()">{tr(lang, "stop")}</button>
           </div>
         </div>
-        <div style="margin-top:14px;padding-top:14px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
+        <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border2);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
           <div>
-            <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">{tr(lang, "open_chat")}</span> <b style="color:#e2e8f0">{esc(active_name)}</b></div>
+            <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">{tr(lang, "open_chat")}</span> <b class="t-text">{esc(active_name)}</b></div>
             <div class="dim" style="margin-top:5px">{tr(lang, "last_check")} {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}</div>
             <div class="dim" style="margin-top:3px">{tr(lang, "no_api_before_error")}</div>
           </div>
           <div style="min-width:300px">
-            <p id="tstate" style="color:#64748b;font-size:12px;margin:0">{esc(note_text)}</p>
-            <div style="background:#1e293b;height:5px;border-radius:99px;margin-top:8px;overflow:hidden">
+            <p id="tstate" class="t-muted" style="font-size:12px;margin:0">{esc(note_text)}</p>
+            <div style="background:var(--ghost);height:5px;border-radius:99px;margin-top:8px;overflow:hidden">
               <div id="bar" style="background:#22d3ee;height:100%;width:0%;transition:width .4s"></div>
             </div>
           </div>
@@ -2308,20 +2449,33 @@ def render(lang="tr"):
           <button class="filter" data-f="quota" onclick="setFilter('quota')">{tr(lang, "f_quota")} ({counts.get('quota',0)})</button>
           <button class="filter" data-f="other" onclick="setFilter('other')">{tr(lang, "f_other")} ({counts.get('other',0)})</button>
           <button class="filter" data-f="untested" onclick="setFilter('untested')">{tr(lang, "f_untested")} ({counts.get('untested',0)})</button>
+          <button class="filter" data-extra="free" onclick="toggleExtra(this,'free')">{tr(lang, "f_free")}</button>
+          <button class="filter" data-extra="media" onclick="toggleExtra(this,'media')">{tr(lang, "f_media")}</button>
+          <input id="searchInput" class="search" type="search" placeholder="{esc(tr(lang, 'search_placeholder'))}" aria-label="{esc(tr(lang, 'search_placeholder'))}">
         </div>
       </div>
-      {sess_card}
-      {order_card}
-      {cards}
-      {hist}
-      {qhtml}
-      <div style="text-align:center;color:#64748b;font-size:11px;margin-top:28px;border-top:1px solid #0f172a;padding-top:14px">
+      <div class="kpi-grid">
+        <div class="kpi"><b>{counts.get('ok',0)}/{len(models)}</b><span>🟢 {tr(lang, "kpi_working")}</span></div>
+        <div class="kpi"><b>{counts.get('quota',0)}</b><span>🔴 {tr(lang, "kpi_quota")}</span></div>
+        <div class="kpi"><b>{len(recent)}</b><span>👁 {tr(lang, "kpi_chats")}</span></div>
+        <div class="kpi"><b style="font-size:14px">{last_switch}</b><span>⚡ {tr(lang, "kpi_last_switch")}</span></div>
+      </div>
+      <div class="mobile-tabs">
+        <button data-tab-btn="chats" onclick="setTab('chats')">{tr(lang, "tab_chats")}</button>
+        <button data-tab-btn="models" class="on" onclick="setTab('models')">{tr(lang, "tab_models")}</button>
+        <button data-tab-btn="history" onclick="setTab('history')">{tr(lang, "tab_history")}</button>
+      </div>
+      <div class="mobile-section" data-tab="chats">{sess_card}</div>
+      <div class="mobile-section active" data-tab="models">{order_card}{cards}{qhtml}</div>
+      <div class="mobile-section" data-tab="history">{hist}</div>
+      <div class="t-muted" style="text-align:center;font-size:11px;margin-top:28px;border-top:1px solid var(--border2);padding-top:14px">
         {tr(lang, "footer", models=len(models), providers=len(grouped), ok=counts.get('ok',0), quota=counts.get('quota',0), chats=len(recent))}
       </div>
       <div style="text-align:center;margin:14px 0 6px">
         <a class="btn ghost" href="{TELEGRAM_URL}" target="_blank" rel="noopener">{tr(lang, "telegram")}</a>
       </div>
     </div>
+    <div id="toast"><button onclick="closeToast()" aria-label="{esc(tr(lang, 'close'))}">✕</button></div>
     <script>const LANG={json.dumps(lang)};const T={json.dumps(js_strings, ensure_ascii=False)};</script>
     <script>{JS}</script>
     </body></html>"""

@@ -40,6 +40,12 @@ OpenCode server and never sends your data to a third-party service.
   every visible text; your choice is remembered in the browser. Error labels
   (quota, rate limit, API key, access, missing model, server error, timeout) are
   plain and localized.
+- 🔎 **Search and smart filters** – search models or chats; show only free or
+  media-capable models. 📊 A KPI strip and a switch timeline make the state
+  readable at a glance.
+- 📱 **Mobile layout** – tabbed navigation on phones, ▲/▼ or ☰ reordering with
+  large touch targets. 🌙/☀️ theme switcher and short toast notifications are
+  included; preferences are stored in the browser.
 - 📱 **Phone/LAN access (optional)** – start with `--lan` to open the dashboard
   from another device on your network.
 - 📦 **No extra dependencies** – Python standard library only.
