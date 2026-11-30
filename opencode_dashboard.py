@@ -47,7 +47,9 @@ DB = os.path.join(os.environ.get("USERPROFILE", ""), ".local", "share", "opencod
 PROBE_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.environ.get("TEMP", "")), "Temp", "opencode", "probe")
 TEST_TEXT = "selamün aleyküm sen kimsin"
 POLL_TIMEOUT = 30
-WATCH_INTERVAL = 8
+# Hata taramasi kisa araliklarla calisir; ayni hata handled_errors ile tekrar islenmez.
+# Global cooldown taramayi engellemez (ikinci sohbetteki yeni hata bekletilmesin).
+WATCH_INTERVAL = 3
 MAX_SESSIONS = 25
 FAILURE_CACHE_SECONDS = 5 * 60
 QUOTA_CACHE_SECONDS = 30 * 60
@@ -285,6 +287,7 @@ state = {
     "buffer_ready_at": "",
     "last_good_key": "",
     "last_good_at": "",
+    "model_failures": {},
     "pending_retry": {},
     "media_switch": {},
 }
@@ -499,7 +502,8 @@ def load_state():
         for k in ["results", "winner", "finished", "watch_enabled", "primary_sid", "watch_model",
                   "watch_last_check", "cooldown_until", "failovers", "session_baselines",
                   "handled_errors", "tab_ping", "model_order", "buffer_key", "buffer_ready_at",
-                  "pending_retry", "media_switch", "last_good_key", "last_good_at"]:
+                  "pending_retry", "media_switch", "last_good_key", "last_good_at",
+                  "model_failures"]:
             if k in d:
                 state[k] = d[k]
     except Exception as e:
@@ -673,6 +677,11 @@ def latest_error_created(msgs):
 
 
 def recent_failure(key):
+    # Sohbette yeni hata alan model, eski "çalışıyor" kaydı ezilmemiş olsa bile
+    # kısa süre hazır havuza/probe listesine girmesin.
+    ev = (state.get("model_failures") or {}).get(key)
+    if ev and time.time() - float(ev) < FAILURE_CACHE_SECONDS:
+        return True
     r = state["results"].get(key)
     if not r or r.get("kind") == "ok":
         return False
@@ -683,6 +692,23 @@ def recent_failure(key):
             return t.date() == datetime.now().date()
         age = (datetime.now() - t).total_seconds()
         return age < FAILURE_CACHE_SECONDS
+    except Exception:
+        return False
+
+
+def fresh_ok(key):
+    """Model son 30 dk icinde gercekten calistigi dogrulandi mi?
+
+    Failover'da probe beklemeden kullanilabilir model havuzu bunu kullanir.
+    Buffer/last_good tek basina yeterli degil: baska bir sohbette hata alan
+    model bunlardan biri olabilir; havuzdaki diger modeller devreye girer.
+    """
+    r = state["results"].get(key)
+    if not r or r.get("kind") != "ok":
+        return False
+    try:
+        t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
+        return (datetime.now() - t).total_seconds() < QUOTA_CACHE_SECONDS
     except Exception:
         return False
 
@@ -1168,7 +1194,7 @@ def revert_and_resend(sid, user_text, winner, revert_if_match=True, files=None, 
         return False
 
 
-def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
+def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None, ref_hint=None):
     global last_prewarm_at
     if not operation_lock.acquire(blocking=False):
         return False
@@ -1200,7 +1226,9 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
         stitle = (sinfo.get("title") or sid[:14])[:40]
 
         models = get_models()
-        ref = current_model(sid)
+        # Izleyici sohbetin modelini zaten biliyor: /api/session failsa bile hata
+        # alan model dogru tespit edilsin ve hazir havuzdan cikarilmasin.
+        ref = ref_hint if (ref_hint and ref_hint.get("id")) else current_model(sid)
 
         # Hataya dusen modeli hemen "basarisiz" olarak kaydet: tekrar tekrar test edilmesin.
         ref_k = refkey(ref)
@@ -1228,6 +1256,12 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
                 if state.get("last_good_key") == ref_k:
                     state["last_good_key"] = ""
                     state["last_good_at"] = ""
+                # Kisa sureli hata olayi: "Hata" etiketi genel olsa bile bu model
+                # havuzdan/probe listesinden cikar (ayni model tekrar secilmesin).
+                fails = state.setdefault("model_failures", {})
+                for old in [k for k, v in fails.items() if time.time() - float(v) > 86400]:
+                    fails.pop(old, None)
+                fails[ref_k] = time.time()
                 save_state()
 
         # Medya ihtiyaci: hata aninda yakalanan mesajda (varsa) dosya eki var mi?
@@ -1255,33 +1289,26 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None):
         skipped_keys = []
         skipped_set = set()
 
-        # 0) Az once calisan model hala gecerliyse onu tekrar test etme, dogrudan kullan.
-        ready_keys = []
+        # 0) Son 30 dk icinde calisan TUM modelleri probe yapmadan kullan.
+        #    last_good / tampon oncelikli; digerleri siralama sırasına gore.
+        #    Boylece baska bir sohbette hata alan model tampon olsa bile
+        #    havuzdaki baska bir model aninda devreye girer.
         lg_key = state.get("last_good_key", "")
-        if lg_key and lg_key not in ready_keys:
-            ready_keys.append(lg_key)
         buf_key = state.get("buffer_key", "")
-        if buf_key and buf_key not in ready_keys:
-            ready_keys.append(buf_key)
-
-        for rk in ready_keys:
-            rm = next((m for m in order if mkey(m) == rk), None)
-            rres = state["results"].get(rk, {})
-            if rm and rres.get("kind") == "ok" and not recent_failure(rk):
-                # Tazelik kontrolu (kota cache suresi)
-                try:
-                    t = datetime.strptime(rres["tested"], "%Y-%m-%d %H:%M:%S")
-                    if (datetime.now() - t).total_seconds() >= QUOTA_CACHE_SECONDS:
-                        continue
-                except Exception:
-                    pass
-                winner = rm
-                with state_lock:
-                    state["done"] = 1
-                    state["total"] = 1
-                    state["note"] = reason + " → Hazır model seçiliyor..."
-                    save_state()
-                break
+        pref = [k for k in (lg_key, buf_key) if k]
+        ready = []
+        for idx, m in enumerate(order):
+            k = mkey(m)
+            if fresh_ok(k) and not recent_failure(k):
+                ready.append((pref.index(k) if k in pref else len(pref), idx, k, m))
+        if ready:
+            ready.sort(key=lambda x: (x[0], x[1]))
+            _, _, rk, winner = ready[0]
+            with state_lock:
+                state["done"] = 1
+                state["total"] = 1
+                state["note"] = reason + " → Hazır model seçiliyor..."
+                save_state()
 
         # 2) Tampon yoksa siradaki modelleri hizli dene.
         if not winner:
@@ -1542,34 +1569,29 @@ def prewarm_buffer():
                 ref = {"providerID": p, "id": i}
 
         cands = candidates_for(models, ref) if ref.get("id") else ordered_models(models)
-        # Zaten calisan/buffer olan modeli atla
+        # Hazir havuzu buyut: taze "ok" modelleri gec, ilk test edilmemis adayi
+        # probe et. Tum adaylar hazirsa ilkini tampon olarak isaretle ve cik.
+        # (Tek bir tampon baska sohbette hata verirse yetersiz kalabilir.)
         target = None
+        ready = []
         for m in cands:
             k = mkey(m)
-            r = state["results"].get(k, {})
-            if r.get("kind") == "ok":
-                # Yakin zamanda test edilmisse buffer olarak kabul et
-                try:
-                    t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
-                    if (datetime.now() - t).total_seconds() < QUOTA_CACHE_SECONDS:
-                        target = m
-                        break
-                except Exception:
-                    target = m
-                    break
+            if fresh_ok(k) and not recent_failure(k):
+                ready.append(m)
+                continue
             if not recent_failure(k):
                 target = m
                 break
-        if not target:
+        if target is None:
+            if ready:
+                with state_lock:
+                    state["buffer_key"] = mkey(ready[0])
+                    state["buffer_ready_at"] = stamp()
+                    if not state.get("last_good_key"):
+                        state["last_good_key"] = mkey(ready[0])
+                        state["last_good_at"] = stamp()
+                    save_state()
             return
-
-        key = mkey(target)
-        # Zaten hazir buffer ise dokunma
-        with state_lock:
-            if state.get("buffer_key") == key:
-                r = state["results"].get(key, {})
-                if r.get("kind") == "ok":
-                    return
 
         # Hizli probe: temp session, kisa bekleme
         temp = None
@@ -1662,17 +1684,13 @@ def maybe_prewarm():
         return
     if state.get("running"):
         return
-    # Buffer zaten hazir ve tazeyse atla
-    bk = state.get("buffer_key", "")
-    if bk:
-        r = state["results"].get(bk, {})
-        if r.get("kind") == "ok":
-            try:
-                t = datetime.strptime(r["tested"], "%Y-%m-%d %H:%M:%S")
-                if (datetime.now() - t).total_seconds() < QUOTA_CACHE_SECONDS:
-                    return
-            except Exception:
-                pass
+    # Aktif model haric en az 2 taze calisan model hazirsa atla. Aktif modeli
+    # saymak yaniltir: o model zaten hata veren sohbette kullanilamaz.
+    cur = state.get("watch_model", "")
+    with state_lock:
+        ready_count = sum(1 for k in list(state["results"]) if k != cur and fresh_ok(k))
+    if ready_count >= 2:
+        return
     if not prewarm_lock.acquire(blocking=False):
         return
     last_prewarm_at = now
@@ -1707,7 +1725,10 @@ def watcher_loop():
                 with state_lock:
                     state["watch_last_check"] = stamp()
                 save_state()
-            if state["watch_enabled"] and not state["running"] and time.time() >= state["cooldown_until"]:
+            # Cooldown taramayi ENGELLEMEZ: ayni hata handled_errors ile atlanir,
+            # baska sohbette yeni hata olursa hemen gorulur. Global bekleme
+            # "bazen 15 sn sonra tepki veriyor" sorununun ana nedeniydi.
+            if state["watch_enabled"] and not state["running"]:
                 sessions, recent = fetch_sessions()
                 primary = primary_from_sessions(sessions)
                 baselines = state["session_baselines"]
@@ -1761,7 +1782,7 @@ def watcher_loop():
                                             and (m.get("time") or {}).get("created", 0) == err_created), None)
                             label = explain_error((failure or {}).get("error") or {})[1] if failure else "🔴 Hata"
                             title = (s.get("title") or sid[:14])[:40]
-                            trigger = (sid, f"{title}: {label}", err_created)
+                            trigger = (sid, f"{title}: {label}", err_created, s.get("model") or {})
                             break  # baseline'i ilerletme: islenene kadar tekrar denenir
                         with state_lock:
                             state["handled_errors"][sid] = max(already, err_created)
@@ -1777,7 +1798,8 @@ def watcher_loop():
                 if trigger:
                     # Hata aninda son kullanici mesajini yakala: revert sonrasi kaybolmasin.
                     capture_pending_retry(trigger[0], trigger[2])
-                    failover(sid=trigger[0], reason=trigger[1], trigger_created=trigger[2])
+                    failover(sid=trigger[0], reason=trigger[1], trigger_created=trigger[2],
+                             ref_hint=trigger[3])
                     # Failover sonrasi yedek modeli hemen hazirla (cooldown beklemeden).
                     global last_prewarm_at
                     last_prewarm_at = 0
@@ -1997,7 +2019,6 @@ def render(lang="tr"):
         werror = state["watch_error"]
         failovers = list(state["failovers"])[-6:]
         primary_sid = state["primary_sid"]
-        cooldown_left = max(0, int(state["cooldown_until"] - time.time()))
 
     names = {mkey(m): m.get("name", m.get("id")) for m in models}
     primary = next((s for s in sessions if s.get("id") == primary_sid), None)
@@ -2184,7 +2205,7 @@ def render(lang="tr"):
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
           <div>
             <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">{tr(lang, "open_chat")}</span> <b style="color:#e2e8f0">{esc(active_name)}</b></div>
-            <div class="dim" style="margin-top:5px">{tr(lang, "last_check")} {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}{(' • ' + tr(lang, 'next_test', n=cooldown_left)) if cooldown_left else ''}</div>
+            <div class="dim" style="margin-top:5px">{tr(lang, "last_check")} {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}</div>
             <div class="dim" style="margin-top:3px">{tr(lang, "no_api_before_error")}</div>
           </div>
           <div style="min-width:300px">

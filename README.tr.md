@@ -17,7 +17,7 @@ Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuy
 - 🖼️ **Medya farkında model seçimi** – taslakta fotoğraf, ses veya video eki varsa, panel gönder tuşuna basmadan ÖNCE medya destekleyen ilk modeli seçer. Böylece "görseli göremiyorum" deyip token harcayan modeller engellenir. Prompt'u asla sizin yerinize göndermez.
 - 🏷️ **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
 - 🧠 **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
-- ⚡ **Hazır tampon** – boştayken sıradaki model önceden test edilir; failover hızlı geçer.
+- ⚡ **Hazır yedek havuzu** – son 30 dk içinde çalışan modeller probe yapılmadan anında kullanılır; ikinci yedek arka planda hazırlanır. Hata taraması ~3 sn'de bir çalışır; cooldown diğer sohbetlerdeki yeni hataları bekletmez.
 - 🌐 **TR / EN arayüz** – panelin en üstündeki 🇹🇷/🇬🇧 butonları tüm görünür metinleri değiştirir; tercihiniz tarayıcıda saklanır. Hata etiketleri (kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası, zaman aşımı) sade ve seçili dilde gösterilir.
 - 📱 **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
 - 📦 **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.

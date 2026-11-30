@@ -32,8 +32,10 @@ OpenCode server and never sends your data to a third-party service.
 - 🧠 **Quota memory** – a model that hit its quota is skipped for the rest of
   the day. If the whole list is exhausted, the quota marks are reset once and
   the list is tried again.
-- ⚡ **Warm buffer** – while idle, the next model is tested in advance so a
-  failover can switch quickly.
+- ⚡ **Ready-model pool** – models verified in the last 30 minutes are reused
+  without a probe; a second backup is prepared in the background. Errors are
+  scanned about every 3 seconds and a cooldown never delays a new error in
+  another chat.
 - 🌐 **TR / EN interface** – 🇹🇷/🇬🇧 buttons at the top of the dashboard switch
   every visible text; your choice is remembered in the browser. Error labels
   (quota, rate limit, API key, access, missing model, server error, timeout) are
