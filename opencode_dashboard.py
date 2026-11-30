@@ -13,6 +13,7 @@ import http.server
 import socketserver
 import urllib.request
 import urllib.error
+import urllib.parse
 from datetime import datetime
 from html import escape as _html_escape
 
@@ -74,6 +75,179 @@ MODEL_SCORES = {
 }
 MODEL_SCORE_NOTE = ("Puanlar kodlama/vibecoding odakli tahmini kalite puanidir "
                     "(HumanEval, MMLU, GSM8K ve LM Arena egilimleri).")
+
+# --------------------------------------------------------------------------
+# Arayuz dilleri (TR varsayilan). Yeni metin eklerken iki dile de yaz.
+# --------------------------------------------------------------------------
+TELEGRAM_URL = "https://t.me/yeb_dbm"
+LANGS = ("tr", "en")
+
+I18N = {
+    "tr": {
+        "title": "OpenCode Model Paneli",
+        "h1": "⚡ OpenCode Model Paneli",
+        "desc": ("Tüm sohbetleri izler. Hangi sohbette model hata verirse (kota, anahtar, model yok...) "
+                 "sıradaki çalışan modeli boş bir oturumda test eder; hem hata alan sohbete hem açık sohbete uygular. "
+                 "Modeli elle seçmiş olman fark etmez. Model sırasını sürükle-bırak ile düzenleyebilirsin."),
+        "watch_off": "⏸ İzlemeyi kapat",
+        "watch_on": "▶ İzlemeyi aç",
+        "next_model": "Açık sohbette sıradakini dene",
+        "stop": "⏹ Durdur",
+        "watch_active_badge": "🟢 İzleme aktif",
+        "watch_off_badge": "⏸ İzleme kapalı",
+        "open_chat": "Şu an açık sohbet:",
+        "last_check": "Son kontrol:",
+        "next_test": "sonraki test {n} sn sonra",
+        "no_api_before_error": "Hata algılanmadan hiçbir API isteği yapılmaz.",
+        "idle_note": "İşlem yok — izleme sürüyor",
+        "last_op": "Son işlem:",
+        "f_all": "Tümü",
+        "f_ok": "✅ Çalışan",
+        "f_quota": "🔴 Kota dolu",
+        "f_other": "⚠ Diğer hata",
+        "f_untested": "⏭ Test edilmeyen",
+        "order_title": "🎯 Model Sıralaması (sürükle-bırak)",
+        "order_badge": "Tercih sırası",
+        "order_desc": ("Sıralama yalnızca modele göre yapılır; sağlayıcı sıralama ölçütü değildir. "
+                       "Sağdaki <b>puan</b> kodlama/vibecoding kalitesidir. 1. sıradaki model ilk tercih edilir; "
+                       "hata olursa 2. sıradakine geçilir."),
+        "col_model": "Model",
+        "col_provider": "Sağlayıcı",
+        "col_score": "Puan",
+        "col_cost": "Maliyet",
+        "col_result": "Test sonucu",
+        "col_action": "İşlem",
+        "save_order": "💾 Sıralamayı Kaydet",
+        "reset_order": "↺ Varsayılan",
+        "no_model": "Model bulunamadı",
+        "backup": "+{n} yedek",
+        "sessions_title": "👁 İzlenen sohbetler",
+        "sessions_badge": "{n} sohbet izleniyor",
+        "col_chat": "Sohbet",
+        "col_active_model": "Aktif model",
+        "col_last_activity": "Son etkinlik",
+        "no_chat": "Sohbet bulunamadı",
+        "untitled": "(başlıksız)",
+        "open_badge": "AÇIK",
+        "try_btn": "Dene",
+        "free": "Ücretsiz",
+        "paid": "Ücretli",
+        "untested_badge": "⏭ Test edilmedi",
+        "models_n": "{n} model",
+        "hist_title": "Otomatik geçiş geçmişi ({n})",
+        "quota_hist": "Geçmiş kota hataları (yerel kayıt — {n}):",
+        "api_fail": "OpenCode sunucusuna bağlanılamadı. Uygulamanın açık olduğundan emin olun.",
+        "footer": ("OpenCode Dashboard • {models} model • {providers} sağlayıcı • {ok} çalışan • "
+                   "{quota} kota dolu • {chats} sohbet izleniyor"),
+        "telegram": "💬 Telegram kanalı",
+        "stale_title": "Dashboard başka bir sekmede açık",
+        "stale_desc": ("Bu eski sekme artık kullanılmıyor. Tarayıcı izin verirse otomatik kapanacak; "
+                       "kapanmazsa aşağıdaki düğmeyle kapatabilirsin."),
+        "stale_close": "Bu sekmeyi kapat",
+        "order_saved": "Kaydedildi ✓",
+        "order_default": "Varsayılan",
+        "score_note": ("Puanlar kodlama/vibecoding odaklı tahmini kalite puanıdır "
+                       "(HumanEval, MMLU, GSM8K ve LM Arena eğilimleri)."),
+        "note_manual": "Manuel model testi",
+        "note_ready": "Hazır model seçiliyor...",
+        "note_wrap": "Liste bitti, kota işaretleri sıfırlanıp baştan deneniyor...",
+    },
+    "en": {
+        "title": "OpenCode Model Dashboard",
+        "h1": "⚡ OpenCode Model Dashboard",
+        "desc": ("Watches every chat. When a model fails in any chat (quota, key, missing model...), it tests the "
+                 "next working model in an empty session and applies it to both the failing chat and the open chat. "
+                 "It does not matter if you picked the model manually. Drag and drop to reorder models."),
+        "watch_off": "⏸ Pause watching",
+        "watch_on": "▶ Start watching",
+        "next_model": "Try next in open chat",
+        "stop": "⏹ Stop",
+        "watch_active_badge": "🟢 Watching",
+        "watch_off_badge": "⏸ Watching off",
+        "open_chat": "Open chat:",
+        "last_check": "Last check:",
+        "next_test": "next test in {n}s",
+        "no_api_before_error": "No API requests are made until an error is detected.",
+        "idle_note": "Idle — watching",
+        "last_op": "Last run:",
+        "f_all": "All",
+        "f_ok": "✅ Working",
+        "f_quota": "🔴 Quota full",
+        "f_other": "⚠ Other error",
+        "f_untested": "⏭ Untested",
+        "order_title": "🎯 Model Priority (drag & drop)",
+        "order_badge": "Preference order",
+        "order_desc": ("Ordering is by model only; the provider is not a ranking factor. "
+                       "The <b>score</b> on the right is coding/vibecoding quality. The model at #1 is tried first; "
+                       "if it fails, the next one is used."),
+        "col_model": "Model",
+        "col_provider": "Provider",
+        "col_score": "Score",
+        "col_cost": "Cost",
+        "col_result": "Test result",
+        "col_action": "Action",
+        "save_order": "💾 Save order",
+        "reset_order": "↺ Reset",
+        "no_model": "No models found",
+        "backup": "+{n} backup",
+        "sessions_title": "👁 Watched chats",
+        "sessions_badge": "{n} chats watched",
+        "col_chat": "Chat",
+        "col_active_model": "Active model",
+        "col_last_activity": "Last activity",
+        "no_chat": "No chats found",
+        "untitled": "(untitled)",
+        "open_badge": "OPEN",
+        "try_btn": "Test",
+        "free": "Free",
+        "paid": "Paid",
+        "untested_badge": "⏭ Not tested",
+        "models_n": "{n} models",
+        "hist_title": "Automatic switch history ({n})",
+        "quota_hist": "Past quota errors (local log — {n}):",
+        "api_fail": "Cannot reach the OpenCode server. Make sure the app is running.",
+        "footer": ("OpenCode Dashboard • {models} models • {providers} providers • {ok} working • "
+                   "{quota} quota full • {chats} chats watched"),
+        "telegram": "💬 Telegram channel",
+        "stale_title": "Dashboard is open in another tab",
+        "stale_desc": ("This old tab is no longer used. It will close automatically if the browser allows; "
+                       "otherwise use the button below."),
+        "stale_close": "Close this tab",
+        "order_saved": "Saved ✓",
+        "order_default": "Default",
+        "score_note": ("Scores are estimated coding/vibecoding quality "
+                       "(HumanEval, MMLU, GSM8K and LM Arena trends)."),
+        "note_manual": "Manual model test",
+        "note_ready": "Selecting a ready model...",
+        "note_wrap": "List exhausted, quota marks reset and retrying from the top...",
+    },
+}
+
+
+def tr(lang, key, **kw):
+    """Arayuz metni. Bilinmeyen anahtar TR'ye, o da yoksa anahtara duser."""
+    table = I18N.get(lang) or I18N["tr"]
+    text = table.get(key) or I18N["tr"].get(key) or key
+    if kw:
+        try:
+            return text.format(**kw)
+        except Exception:
+            return text
+    return text
+
+
+def localize_note(note, lang):
+    """Sunucu tarafinda uretilen durum notlarini secili dile cevirir."""
+    if not note or lang == "tr":
+        return note
+    out = note
+    for src, repl in (("Manuel model testi", tr(lang, "note_manual")),
+                      ("→ Hazır model seçiliyor...", "→ " + tr(lang, "note_ready")),
+                      ("→ Liste bitti, kota işaretleri sıfırlanıp baştan deneniyor...",
+                       "→ " + tr(lang, "note_wrap"))):
+        out = out.replace(src, repl)
+    return out
+
 
 # Ayni model birden fazla saglayicida varsa once ucretsiz olan denenir.
 
@@ -1694,11 +1868,27 @@ JS = """
 let filter='all';
 const TAB_ID=(()=>{try{let v=sessionStorage.getItem('ocd_tab');if(!v){v=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem('ocd_tab',v);}return v;}catch(e){return String(Date.now())+'-'+Math.random();}})();
 let stale=false;
+function setLang(l){
+  try{localStorage.setItem('ocd_lang',l);}catch(e){}
+  document.documentElement.lang=l;
+}
+(function applyLang(){
+  let saved=null;
+  try{saved=localStorage.getItem('ocd_lang');}catch(e){}
+  if(location.search.indexOf('lang=')!==-1){
+    try{localStorage.setItem('ocd_lang',LANG);}catch(e){}
+    document.documentElement.lang=LANG;
+  }else if(saved&&saved!==LANG&&(saved==='tr'||saved==='en')){
+    location.replace('?lang='+saved);
+  }else{
+    document.documentElement.lang=LANG;
+  }
+})();
 function markStale(){
   if(stale)return; stale=true;
   try{window.open('','_self');window.close();}catch(e){}
   setTimeout(()=>{
-    document.body.innerHTML='<div style="font-family:Segoe UI,sans-serif;background:#020617;color:#e2e8f0;height:100vh;margin:0;display:flex;align-items:center;justify-content:center;text-align:center"><div style="padding:24px"><div style="font-size:42px">🗂️</div><h2 style="margin:12px 0 6px">Dashboard başka bir sekmede açık</h2><p style="color:#94a3b8;max-width:430px;margin:0 auto 18px">Bu eski sekme artık kullanılmıyor. Tarayıcı izin verirse otomatik kapanacak; kapanmazsa aşağıdaki düğmeyle kapatabilirsin.</p><button onclick="window.close()" style="background:#0e7490;color:#fff;border:none;padding:10px 20px;border-radius:999px;font-weight:600;cursor:pointer">Bu sekmeyi kapat</button></div></div>';
+    document.body.innerHTML='<div style="font-family:Segoe UI,sans-serif;background:#020617;color:#e2e8f0;height:100vh;margin:0;display:flex;align-items:center;justify-content:center;text-align:center"><div style="padding:24px"><div style="font-size:42px">🗂️</div><h2 style="margin:12px 0 6px">'+T.stale_title+'</h2><p style="color:#94a3b8;max-width:430px;margin:0 auto 18px">'+T.stale_desc+'</p><button onclick="window.close()" style="background:#0e7490;color:#fff;border:none;padding:10px 20px;border-radius:999px;font-weight:600;cursor:pointer">'+T.stale_close+'</button></div></div>';
   },300);
 }
 function ping(){
@@ -1710,7 +1900,7 @@ function ping(){
 }
 function poll(){
   if(stale)return;
-  fetch('/api/status').then(r=>r.json()).then(d=>{
+  fetch('/api/status?lang='+LANG).then(r=>r.json()).then(d=>{
     const t=document.getElementById('tstate');
     if(d.running){
       const s=document.createElement('span');s.style.color='#67e8f9';
@@ -1718,12 +1908,19 @@ function poll(){
       t.innerHTML='';t.appendChild(s);
       document.getElementById('bar').style.width=(d.total?(d.done/d.total*100):0)+'%';
     }else{
-      t.textContent=d.note||(d.finished?('Son işlem: '+d.finished):'');
+      t.textContent=d.note||(d.finished?(T.last_op+' '+d.finished):'');
       document.getElementById('bar').style.width='0%';
       if(d.just_finished) location.reload();
     }
     setTimeout(poll,1500);
   }).catch(()=>setTimeout(poll,4000));
+}
+function setFilter(f){
+  filter=f;
+  document.querySelectorAll('.filter').forEach(b=>b.classList.toggle('on',b.dataset.f===f));
+  document.querySelectorAll('tr[data-kind]').forEach(r=>{
+    r.style.display=(f==='all'||r.dataset.kind===f)?'':'none';
+  });
 }
 function post(url,body,cb){
   fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):'{}'})
@@ -1766,18 +1963,19 @@ function getOrder(){
 }
 function saveOrder(){
   const st=document.getElementById('orderStatus');
-  post('/api/modelorder',{order:getOrder()},()=>{if(st)st.textContent='Kaydedildi ✓';setTimeout(()=>{if(st)st.textContent='';},2000);});
+  post('/api/modelorder',{order:getOrder()},()=>{if(st)st.textContent=T.order_saved;setTimeout(()=>{if(st)st.textContent='';},2000);});
 }
 function resetOrder(){
   const st=document.getElementById('orderStatus');
-  post('/api/modelorder',{order:[]},()=>{if(st)st.textContent='Varsayılan';setTimeout(()=>location.reload(),800);});
+  post('/api/modelorder',{order:[]},()=>{if(st)st.textContent=T.order_default;setTimeout(()=>location.reload(),800);});
 }
 document.addEventListener('DOMContentLoaded',()=>{initDrag();});
 setTimeout(initDrag,300);
 """
 
 
-def render():
+def render(lang="tr"):
+    lang = lang if lang in LANGS else "tr"
     try:
         models = get_models()
         sessions, recent = fetch_sessions()
@@ -1825,7 +2023,7 @@ def render():
         score = score_for(m)
         pname = provider_label(m.get("providerID", ""))
         alt = alt_counts.get(mid, 1) - 1
-        alt_badge = (f'<span class="dim" style="font-size:10px">+{alt} yedek</span>'
+        alt_badge = (f'<span class="dim" style="font-size:10px">{tr(lang, "backup", n=alt)}</span>'
                      if alt > 0 else "")
         score_cls = "hi" if score >= 85 else ("mid" if score >= 70 else "lo")
         order_items += f"""
@@ -1838,24 +2036,24 @@ def render():
           </span>
           <span class="badge info" style="font-size:9px">{esc(pname)}</span>
           {alt_badge}
-          <span class="score-pill {score_cls}" title="{esc(MODEL_SCORE_NOTE)}">{score}<span style="font-size:9px;opacity:.7">/100</span></span>
+          <span class="score-pill {score_cls}" title="{esc(tr(lang, 'score_note'))}">{score}<span style="font-size:9px;opacity:.7">/100</span></span>
         </div>"""
     if not order_items:
-        order_items = '<div class="dim" style="padding:12px">Model bulunamadı</div>'
+        order_items = f'<div class="dim" style="padding:12px">{tr(lang, "no_model")}</div>'
     order_card = f"""
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:8px">
-        <h2 style="color:#22d3ee;font-size:17px;margin:0">🎯 Model Sıralaması (sürükle-bırak)</h2>
-        <span class="badge info">Tercih sırası</span>
+        <h2 style="color:#22d3ee;font-size:17px;margin:0">{tr(lang, "order_title")}</h2>
+        <span class="badge info">{tr(lang, "order_badge")}</span>
       </div>
-      <div class="dim" style="margin-bottom:10px">Sıralama yalnızca modele göre yapılır; sağlayıcı sıralama ölçütü değildir. Sağdaki <b>puan</b> kodlama/vibecoding kalitesidir. 1. sıradaki model ilk tercih edilir; hata olursa 2. sıradakine geçilir.</div>
+      <div class="dim" style="margin-bottom:10px">{tr(lang, "order_desc")}</div>
       <div style="display:flex;align-items:center;gap:10px;padding:0 12px 6px;color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:.05em">
-        <span style="flex:1">Model</span><span>Sağlayıcı</span><span style="min-width:52px;text-align:right">Puan</span>
+        <span style="flex:1">{tr(lang, "col_model")}</span><span>{tr(lang, "col_provider")}</span><span style="min-width:52px;text-align:right">{tr(lang, "col_score")}</span>
       </div>
       <div id="orderList" style="background:#020617;border-radius:12px;overflow:hidden">{order_items}</div>
       <div style="margin-top:10px;display:flex;gap:8px">
-        <button class="btn sm" onclick="saveOrder()">💾 Sıralamayı Kaydet</button>
-        <button class="btn sm ghost" onclick="resetOrder()">↺ Varsayılan</button>
+        <button class="btn sm" onclick="saveOrder()">{tr(lang, "save_order")}</button>
+        <button class="btn sm ghost" onclick="resetOrder()">{tr(lang, "reset_order")}</button>
         <span id="orderStatus" class="dim" style="align-self:center"></span>
       </div>
     </div>"""
@@ -1865,7 +2063,7 @@ def render():
             key = mkey(m)
             r = results.get(key)
             if not r:
-                cell = '<span class="badge info">⏭ Test edilmedi</span>'
+                cell = f'<span class="badge info">{tr(lang, "untested_badge")}</span>'
                 kind = "untested"
             else:
                 kind = r.get("kind", "other")
@@ -1878,8 +2076,8 @@ def render():
                 if r.get("tested"):
                     cell += f'<div class="dim" style="margin-top:3px">{esc(r["tested"])}</div>'
             counts[kind] = counts.get(kind, 0) + 1
-            free = "Ücretsiz" if not m.get("cost") or all(
-                (c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in m.get("cost", [])) else "Ücretli"
+            free = tr(lang, "free") if not m.get("cost") or all(
+                (c.get("input", 0) == 0 and c.get("output", 0) == 0) for c in m.get("cost", [])) else tr(lang, "paid")
             star = ' <span style="color:#4ade80">★</span>' if key == winner else ""
             rows += f"""
             <tr data-kind="{kind}">
@@ -1887,16 +2085,16 @@ def render():
               <td><span class="badge info">{free}</span></td>
               <td><span class="score-pill {'hi' if score_for(m) >= 85 else ('mid' if score_for(m) >= 70 else 'lo')}">{score_for(m)}</span></td>
               <td>{cell}</td>
-              <td><button class="btn sm ghost" data-key="{esc(key)}" onclick="testOne(this.dataset.key)">Dene</button></td>
+              <td><button class="btn sm ghost" data-key="{esc(key)}" onclick="testOne(this.dataset.key)">{tr(lang, "try_btn")}</button></td>
             </tr>"""
         cards += f"""
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:4px">
             <h2 style="color:#818cf8;font-size:17px;margin:0">🏢 {esc(provider_label(pid))}</h2>
-            <span class="badge info">{len(mlist)} model</span>
+            <span class="badge info">{tr(lang, "models_n", n=len(mlist))}</span>
           </div>
           <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
-            <thead><tr><th>Model</th><th>Maliyet</th><th>Puan</th><th>Test sonucu</th><th>İşlem</th></tr></thead>
+            <thead><tr><th>{tr(lang, "col_model")}</th><th>{tr(lang, "col_cost")}</th><th>{tr(lang, "col_score")}</th><th>{tr(lang, "col_result")}</th><th>{tr(lang, "col_action")}</th></tr></thead>
             <tbody>{rows}</tbody>
           </table></div>
         </div>"""
@@ -1909,9 +2107,9 @@ def render():
         mk = refkey(m)
         mname = names.get(mk, m.get("id", "—"))
         is_primary = primary and s.get("id") == primary.get("id")
-        mark = ' <span class="badge ok" style="font-size:9px">AÇIK</span>' if is_primary else ""
+        mark = f' <span class="badge ok" style="font-size:9px">{tr(lang, "open_badge")}</span>' if is_primary else ""
         sess_rows += f"""<tr>
-          <td style="color:#cbd5e1">{esc((s.get('title') or '(başlıksız)')[:46])}{mark}</td>
+          <td style="color:#cbd5e1">{esc((s.get('title') or tr(lang, 'untitled'))[:46])}{mark}</td>
           <td style="color:#67e8f9;font-family:monospace;font-size:11px">{esc(mname)}</td>
           <td class="dim">{fmt_ms((s.get('time') or {}).get('updated'))}</td>
         </tr>"""
@@ -1919,12 +2117,12 @@ def render():
     sess_card = f"""
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:10px;margin-bottom:6px">
-        <h2 style="color:#22d3ee;font-size:17px;margin:0">👁 İzlenen sohbetler</h2>
-        <span class="badge ok">{len(recent)} sohbet izleniyor</span>
+        <h2 style="color:#22d3ee;font-size:17px;margin:0">{tr(lang, "sessions_title")}</h2>
+        <span class="badge ok">{tr(lang, "sessions_badge", n=len(recent))}</span>
       </div>
       <table class="smalltable" style="width:100%;border-collapse:collapse">
-        <thead><tr><th>Sohbet</th><th>Aktif model</th><th>Son etkinlik</th></tr></thead>
-        <tbody>{sess_rows or '<tr><td class="dim" colspan=3>Sohbet bulunamadı</td></tr>'}</tbody>
+        <thead><tr><th>{tr(lang, "col_chat")}</th><th>{tr(lang, "col_active_model")}</th><th>{tr(lang, "col_last_activity")}</th></tr></thead>
+        <tbody>{sess_rows or f'<tr><td class="dim" colspan=3>{tr(lang, "no_chat")}</td></tr>'}</tbody>
       </table>
     </div>"""
 
@@ -1936,7 +2134,7 @@ def render():
             f'<b style="color:#4ade80">{esc(names.get(f.get("to"), f.get("to")))}</b> '
             f'<span class="dim">({esc(str(f.get("reason", ""))[:70])})</span></li>' for f in reversed(failovers))
         hist = (f'<details class="card"><summary style="cursor:pointer;color:#67e8f9;font-size:13px">'
-                f'Otomatik geçiş geçmişi ({len(failovers)})</summary>'
+                f'{tr(lang, "hist_title", n=len(failovers))}</summary>'
                 f'<ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>')
 
     qerr = db_quota_errors()
@@ -1946,51 +2144,62 @@ def render():
             f'<li style="margin-bottom:4px">HTTP {int(e["status"])} — {esc(e["message"])} {("🕐 " + esc(e["reset"])) if e["reset"] else ""}</li>'
             for e in qerr[:8])
         qhtml = f"""<details class="card"><summary style="cursor:pointer;color:#fca5a5;font-size:13px">
-        Geçmiş kota hataları (yerel kayıt — {len(qerr)}):</summary>
+        {tr(lang, "quota_hist", n=len(qerr))}</summary>
         <ul style="color:#94a3b8;font-size:12px;margin-top:10px">{items}</ul></details>"""
 
     if not api_ok:
-        cards = '<div class="card" style="color:#fca5a5">OpenCode sunucusuna bağlanılamadı. Uygulamanın açık olduğundan emin olun.</div>'
+        cards = f'<div class="card" style="color:#fca5a5">{tr(lang, "api_fail")}</div>'
 
-    watch_badge = ('<span class="badge ok">🟢 İzleme aktif</span>' if watching
-                   else '<span class="badge info">⏸ İzleme kapalı</span>')
-    watch_btn = ('⏸ İzlemeyi kapat' if watching else '▶ İzlemeyi aç')
+    watch_badge = (f'<span class="badge ok">{tr(lang, "watch_active_badge")}</span>' if watching
+                   else f'<span class="badge info">{tr(lang, "watch_off_badge")}</span>')
+    watch_btn = tr(lang, "watch_off") if watching else tr(lang, "watch_on")
 
-    html = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8">
-    <title>OpenCode Model Paneli</title>{CSS}</head>
+    note_text = localize_note(note, lang) or tr(lang, "idle_note")
+    lang_btn = "green" if lang == "tr" else "ghost"
+    lang_btn_en = "green" if lang == "en" else "ghost"
+    js_strings = {k: tr(lang, k) for k in ("stale_title", "stale_desc", "stale_close",
+                                           "last_op", "order_saved", "order_default")}
+
+    html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{tr(lang, "title")}</title>{CSS}</head>
     <body style="background:#020617;color:#e2e8f0;margin:0;padding:26px">
     <div style="max-width:1150px;margin:0 auto">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px">
+        <a class="btn sm {lang_btn}" href="?lang=tr" onclick="setLang('tr')">🇹🇷 Türkçe</a>
+        <a class="btn sm {lang_btn_en}" href="?lang=en" onclick="setLang('en')">🇬🇧 English</a>
+      </div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
           <div>
-            <h1 style="color:#22d3ee;font-size:26px;margin:0">⚡ OpenCode Model Paneli</h1>
-            <div class="dim" style="margin-top:6px">Tüm sohbetleri izler. Hangi sohbette model hata verirse (kota, anahtar, model yok...) sıradaki çalışan modeli boş bir oturumda test eder; hem hata alan sohbete hem açık sohbete uygular. Modeli elle seçmiş olman fark etmez. Model sırasını sürükle-bırak ile düzenleyebilirsin.</div>
+            <h1 style="color:#22d3ee;font-size:26px;margin:0">{tr(lang, "h1")}</h1>
+            <div class="dim" style="margin-top:6px">{tr(lang, "desc")}</div>
           </div>
           <div style="display:flex;gap:8px">
             <button class="btn {'ghost' if watching else 'green'}" onclick="toggleWatch()">{watch_btn}</button>
-            <button class="btn" onclick="nextModel()">Açık sohbette sıradakini dene</button>
-            <button class="btn red" onclick="stopTest()">⏹ Durdur</button>
+            <button class="btn" onclick="nextModel()">{tr(lang, "next_model")}</button>
+            <button class="btn red" onclick="stopTest()">{tr(lang, "stop")}</button>
           </div>
         </div>
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
           <div>
-            <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">Şu an açık sohbet:</span> <b style="color:#e2e8f0">{esc(active_name)}</b></div>
-            <div class="dim" style="margin-top:5px">Son kontrol: {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}{(' • sonraki test ' + str(cooldown_left) + ' sn sonra') if cooldown_left else ''}</div>
-            <div class="dim" style="margin-top:3px">Hata algılanmadan hiçbir API isteği yapılmaz.</div>
+            <div style="font-size:14px">{watch_badge} <span class="dim" style="margin-left:8px">{tr(lang, "open_chat")}</span> <b style="color:#e2e8f0">{esc(active_name)}</b></div>
+            <div class="dim" style="margin-top:5px">{tr(lang, "last_check")} {esc(wcheck or '—')} {('• ' + esc(werror)) if werror else ''}{(' • ' + tr(lang, 'next_test', n=cooldown_left)) if cooldown_left else ''}</div>
+            <div class="dim" style="margin-top:3px">{tr(lang, "no_api_before_error")}</div>
           </div>
           <div style="min-width:300px">
-            <p id="tstate" style="color:#64748b;font-size:12px;margin:0">{esc(note or 'İşlem yok — izleme sürüyor')}</p>
+            <p id="tstate" style="color:#64748b;font-size:12px;margin:0">{esc(note_text)}</p>
             <div style="background:#1e293b;height:5px;border-radius:99px;margin-top:8px;overflow:hidden">
               <div id="bar" style="background:#22d3ee;height:100%;width:0%;transition:width .4s"></div>
             </div>
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
-          <button class="filter on" data-f="all" onclick="setFilter('all')">Tümü ({len(models)})</button>
-          <button class="filter" data-f="ok" onclick="setFilter('ok')">✅ Çalışan ({counts.get('ok',0)})</button>
-          <button class="filter" data-f="quota" onclick="setFilter('quota')">🔴 Kota dolu ({counts.get('quota',0)})</button>
-          <button class="filter" data-f="other" onclick="setFilter('other')">⚠ Diğer hata ({counts.get('other',0)})</button>
-          <button class="filter" data-f="untested" onclick="setFilter('untested')">⏭ Test edilmeyen ({counts.get('untested',0)})</button>
+          <button class="filter on" data-f="all" onclick="setFilter('all')">{tr(lang, "f_all")} ({len(models)})</button>
+          <button class="filter" data-f="ok" onclick="setFilter('ok')">{tr(lang, "f_ok")} ({counts.get('ok',0)})</button>
+          <button class="filter" data-f="quota" onclick="setFilter('quota')">{tr(lang, "f_quota")} ({counts.get('quota',0)})</button>
+          <button class="filter" data-f="other" onclick="setFilter('other')">{tr(lang, "f_other")} ({counts.get('other',0)})</button>
+          <button class="filter" data-f="untested" onclick="setFilter('untested')">{tr(lang, "f_untested")} ({counts.get('untested',0)})</button>
         </div>
       </div>
       {sess_card}
@@ -1999,10 +2208,13 @@ def render():
       {hist}
       {qhtml}
       <div style="text-align:center;color:#64748b;font-size:11px;margin-top:28px;border-top:1px solid #0f172a;padding-top:14px">
-        OpenCode Dashboard • {len(models)} model • {len(grouped)} sağlayıcı •
-        {counts.get('ok',0)} çalışan • {counts.get('quota',0)} kota dolu • {len(recent)} sohbet izleniyor
+        {tr(lang, "footer", models=len(models), providers=len(grouped), ok=counts.get('ok',0), quota=counts.get('quota',0), chats=len(recent))}
+      </div>
+      <div style="text-align:center;margin:14px 0 6px">
+        <a class="btn ghost" href="{TELEGRAM_URL}" target="_blank" rel="noopener">{tr(lang, "telegram")}</a>
       </div>
     </div>
+    <script>const LANG={json.dumps(lang)};const T={json.dumps(js_strings, ensure_ascii=False)};</script>
     <script>{JS}</script>
     </body></html>"""
     return html.encode("utf-8")
@@ -2062,17 +2274,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         global finish_signal
-        if self.path == "/api/modelorder":
+        parsed = urllib.parse.urlparse(self.path)
+        route = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        lang = (qs.get("lang", ["tr"])[0] or "tr").lower()
+        if lang not in LANGS:
+            lang = "tr"
+        if route == "/api/modelorder":
             with state_lock:
                 return self._json({"ok": True, "order": list(state.get("model_order", []))})
-        if self.path == "/api/status":
+        if route == "/api/status":
             with state_lock:
                 d = {
                     "running": state["running"],
                     "done": state["done"],
                     "total": state["total"],
                     "current": state["current"],
-                    "note": state["note"],
+                    "note": localize_note(state["note"], lang),
                     "finished": state["finished"],
                     "just_finished": finish_signal,
                     "watch_enabled": state["watch_enabled"],
@@ -2081,9 +2299,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 }
             finish_signal = False
             return self._json(d)
-        if self.path in ("/", "/index.html"):
+        if route in ("/", "/index.html"):
             try:
-                data = render()
+                data = render(lang)
             except Exception as e:
                 data = f"<h3 style='color:#fca5a5'>Hata: {e}</h3>".encode("utf-8")
             self.send_response(200)

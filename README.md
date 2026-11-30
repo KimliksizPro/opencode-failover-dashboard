@@ -34,8 +34,10 @@ OpenCode server and never sends your data to a third-party service.
   the list is tried again.
 - ⚡ **Warm buffer** – while idle, the next model is tested in advance so a
   failover can switch quickly.
-- 🇹🇷 **Turkish error labels** – quota, rate limit, API key, access, missing model,
-  server error, and timeout are shown in plain Turkish.
+- 🌐 **TR / EN interface** – 🇹🇷/🇬🇧 buttons at the top of the dashboard switch
+  every visible text; your choice is remembered in the browser. Error labels
+  (quota, rate limit, API key, access, missing model, server error, timeout) are
+  plain and localized.
 - 📱 **Phone/LAN access (optional)** – start with `--lan` to open the dashboard
   from another device on your network.
 - 📦 **No extra dependencies** – Python standard library only.
@@ -135,7 +137,6 @@ The port is `8089`.
 
 ## Limitations
 
-- The UI text is Turkish.
 - Model quality scores are estimates, not official benchmarks.
 - Automatic failover can consume a small number of tokens while testing models.
 - The OpenCode HTTP API is experimental and may change.
@@ -148,3 +149,5 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 [![💬 Telegram'dan yazın](https://img.shields.io/badge/Contact%20on%20Telegram-%F0%9F%92%AC%20%40yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
+
+> 🧠 Bu proje vibecoding ile geliştirildi.

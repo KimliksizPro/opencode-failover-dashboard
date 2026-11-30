@@ -18,7 +18,7 @@ Her şey kendi makinenizde çalışır. Panel yalnızca yerel OpenCode sunucusuy
 - 🏷️ **Kalite puanları** – her modelde 0–100 arası tahmini kodlama kalite puanı gösterilir. Failover sırasını sürükle-bırak ile değiştirebilirsiniz.
 - 🧠 **Kota hafızası** – kotaya takılan model o gün boyunca tekrar denenmez. Liste tamamen biterse kota işaretleri bir kez sıfırlanıp baştan denenir.
 - ⚡ **Hazır tampon** – boştayken sıradaki model önceden test edilir; failover hızlı geçer.
-- 🇹🇷 **Türkçe hata etiketleri** – kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası ve zaman aşımı düz Türkçe gösterilir.
+- 🌐 **TR / EN arayüz** – panelin en üstündeki 🇹🇷/🇬🇧 butonları tüm görünür metinleri değiştirir; tercihiniz tarayıcıda saklanır. Hata etiketleri (kota, rate limit, API anahtarı, erişim, model yok, sunucu hatası, zaman aşımı) sade ve seçili dilde gösterilir.
 - 📱 **Telefon/LAN erişimi (isteğe bağlı)** – `--lan` ile başlatınca panelden ağınızdaki başka cihazlar da açabilir.
 - 📦 **Ek bağımlılık yok** – yalnızca Python standart kütüphanesi.
 
@@ -98,7 +98,6 @@ Port: `8089`.
 
 ## Sınırlamalar
 
-- Arayüz metinleri Türkçedir.
 - Model kalite puanları tahmindir, resmi benchmark değildir.
 - Otomatik failover model testleri sırasında az miktarda token harcayabilir.
 - OpenCode HTTP API'si deneyseldir ve değişebilir.
@@ -111,3 +110,5 @@ MIT. Bkz. [LICENSE](LICENSE).
 ---
 
 [![💬 Telegram'dan yazın](https://img.shields.io/badge/Telegram%27den%20yaz%C4%B1n-%F0%9F%92%AC%20%40yeb__dbm-26A5E4?logo=telegram&logoColor=white)](https://t.me/yeb_dbm)
+
+> 🧠 Bu proje vibecoding ile geliştirildi.
