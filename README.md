@@ -117,7 +117,9 @@ start "" pythonw opencode_dashboard.py
    are tested one by one in an empty temporary session (small token cost).
 3. The first working model is applied to the affected chat. If the last user
    message was not answered, it is reverted and re-sent with the new model.
-4. Temporary test sessions are deleted afterwards.
+4. Temporary test sessions are deleted afterwards. Leftover empty
+   `dashboard-test` sessions under the probe directory are also swept at startup
+   and every 5 minutes, so no test chats pile up in the sidebar.
 
 The dashboard only deletes the temporary sessions it creates itself. It does
 not delete your chats.

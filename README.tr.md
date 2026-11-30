@@ -75,7 +75,7 @@ start "" pythonw opencode_dashboard.py
 1. İzleyici, yerel OpenCode sunucusunu (`http://127.0.0.1:<port>`) yoklar; oturum ve mesajları okur. `~/.config/opencode/service.json` içindeki Basic-auth şifresini kullanır; şifre yalnızca yerelde okunur, hiçbir yerde görüntülenmez veya iletilmez.
 2. Hata algılandığında hataya düşen model işaretlenir ve sıradaki modeller boş bir geçici oturumda tek tek test edilir (düşük token maliyeti).
 3. İlk çalışan model hataya düşen sohbete uygulanır. Son kullanıcı mesajı yanıtlanmamışsa geri alınır ve yeni modelle yeniden gönderilir.
-4. Geçici test oturumları sonradan silinir.
+4. Geçici test oturumları sonradan silinir. Yarım kalmış boş `dashboard-test` oturumları da açılışta ve her 5 dakikada bir temizlenir; yan menüde test sohbeti birikmez.
 
 Panel yalnızca kendi oluşturduğu geçici oturumları siler; sohbetlerinizi silmez.
 

@@ -653,6 +653,38 @@ def drop_session(sid):
         pass
 
 
+def cleanup_temp_sessions():
+    """Panelin actigi bos test sohbetlerini siler.
+
+    Yalnizca basligi 'dashboard-test' olan ve PROBE_DIR altinda acilmis
+    oturumlara dokunur; kullanicinin kendi sohbetlerini asla silmez.
+    """
+    if state.get("running") or operation_lock.locked():
+        return 0
+    try:
+        sessions = api("GET", "/api/session", timeout=15).get("data") or []
+    except Exception:
+        return 0
+    probe = os.path.normcase(os.path.normpath(PROBE_DIR))
+    keep = {state.get("primary_sid") or ""}
+    removed = 0
+    for s in sessions:
+        if not isinstance(s, dict) or s.get("title") != "dashboard-test":
+            continue
+        sid = s.get("id") or ""
+        if not sid or sid in keep:
+            continue
+        d = str((s.get("location") or {}).get("directory") or "")
+        if not d or os.path.normcase(os.path.normpath(d)) != probe:
+            continue
+        try:
+            api("DELETE", f"/api/session/{sid}", timeout=10)
+            removed += 1
+        except Exception:
+            pass
+    return removed
+
+
 def is_failure(msg):
     """Herhangi bir gercek hata (kota, kimlik, model yok, sunucu...). Iptal haric."""
     if msg.get("type") not in ("assistant", "idle", "system"):
@@ -1414,9 +1446,6 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None, 
                             save_state()
                         break
 
-        if temp:
-            drop_session(temp)
-
         # Secilen modeli hem hata alan sohbete hem de o an acik olan sohbete uygula.
         # Sadece yarim/yanitsiz/basarisiz son mesaj varsa revert+resend yap.
         # Tamamlanmis eski mesaji bosuna tekrar gonderme.
@@ -1575,6 +1604,9 @@ def failover(sid=None, reason="Limit doldu", force=False, trigger_created=None, 
                 save_state()
         return True
     finally:
+        # Hata/erken cikis dahil her durumda bos test sohbetini sil.
+        if temp:
+            drop_session(temp)
         operation_lock.release()
 
 
@@ -1791,10 +1823,16 @@ def maybe_prewarm():
 
 def watcher_loop():
     last_full = 0.0
+    last_cleanup = 0.0
     while True:
         try:
             # Kullanici mesaji gonderirken modeli ASLA otomatik degistirme.
             # Model secimi sadece gercek bir hata goruldugunde (failover) yapilir.
+
+            # Periyodik temizlik: yarida kalmis bos test sohbetlerini sil.
+            if time.time() - last_cleanup > 300 and not state["running"]:
+                last_cleanup = time.time()
+                cleanup_temp_sessions()
 
             # Hata taramasi daha seyrek (WATCH_INTERVAL).
             if time.time() - last_full < WATCH_INTERVAL:
@@ -2763,6 +2801,7 @@ def main():
                 print("Acik dashboard sekmesi bulundu, yeni sekme acilmadi.")
             else:
                 threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()
+            threading.Thread(target=cleanup_temp_sessions, daemon=True).start()
             threading.Thread(target=watcher_loop, daemon=True).start()
             with Server((HOST, PORT), Handler) as httpd:
                 try:
