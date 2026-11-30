@@ -80,12 +80,17 @@ access is already enabled. Its state file lives next to the EXE.
 
 To rebuild from source: `python -m PyInstaller --onefile --noconsole --name "OpenCode Dashboard" --icon docs/app_icon.ico dashboard_app.py`.
 
-### 📲 Phone
+### 📲 Phone (APK)
 
-Tap **📲 Open on phone** in the dashboard and scan the QR code (or type the
-shown address in the phone browser). Use **Add to Home screen** in the browser
-menu to get an icon that opens fullscreen like an app. No separate APK install
-is needed.
+Download `dist/OpenCode Panel.apk` to your phone, open it, allow installation
+from unknown sources, and install. On first launch it asks for the PC address
+(also available from the 📲 button/QR in the dashboard), e.g.
+`http://192.168.1.130:8089`; the menu can change it later. Keep the dashboard
+running on the PC and use the same Wi-Fi.
+
+The APK is debug-signed (a release signature is needed for Play Store). If you
+prefer no install, scan the QR from **📲 Open on phone** and use **Add to Home
+screen** in the browser instead.
 
 The dashboard finds the OpenCode CLI automatically:
 

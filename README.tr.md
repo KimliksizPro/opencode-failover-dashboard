@@ -50,9 +50,11 @@ Yollar ve süreç yönetimi Windows'a özeldir. Çekirdek API mantığı taşın
 
 Kaynak koddan yeniden derlemek isterseniz: `python -m PyInstaller --onefile --noconsole --name "OpenCode Dashboard" --icon docs/app_icon.ico dashboard_app.py`.
 
-### 📲 Telefon
+### 📲 Telefon (APK)
 
-Panelde **📲 Telefondan aç** düğmesiyle QR kodu okutun (veya gösterilen adresi telefon tarayıcısına yazın). Tarayıcı menüsünden **Ana ekrana ekle** ile simge oluşur; uygulama gibi tam ekran açılır. Ayrı bir APK kurulumu gerekmez.
+`dist/OpenCode Panel.apk` dosyasını telefona indirip açın; "Bilinmeyen kaynaklardan yükleme" izni verip kurun. İlk açılışta PC'nin adresi sorulur (paneldeki 📲 düğmesinden QR ile de öğrenebilirsiniz); örn. `http://192.168.1.130:8089`. Adres menüden değiştirilebilir. PC'de dashboard'un açık ve aynı Wi-Fi'de olduğundan emin olun.
+
+APK hata ayıklama anahtarıyla imzalıdır (Play Store için sürüm imzası gerekir). Kurulum istemiyorsanız panelde **📲 Telefondan aç** ile QR okutup tarayıcıdan **Ana ekrana ekle** de kullanabilirsiniz.
 
 Panel OpenCode CLI'yı otomatik bulur:
 

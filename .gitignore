@@ -21,6 +21,7 @@ docker-compose.yml
 
 # --- python / arac ciktilari ---
 __pycache__/
+.gradle/
 build/
 *.spec
 icon_b64.txt
