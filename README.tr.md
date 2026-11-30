@@ -44,6 +44,16 @@ Yollar ve süreç yönetimi Windows'a özeldir. Çekirdek API mantığı taşın
 
 4. <http://localhost:8089> adresini açın.
 
+### 🖱️ Tek tıkla Windows (EXE)
+
+`dist/OpenCode Dashboard.exe` dosyasını indirip **çift tıklayın**. Python kurulumu, komut satırı veya bağımlılık gerekmez; panel tarayıcıyı kendisi açar ve telefon erişimi (LAN) hazır gelir. Durum dosyası EXE'nin yanında tutulur.
+
+Kaynak koddan yeniden derlemek isterseniz: `python -m PyInstaller --onefile --noconsole --name "OpenCode Dashboard" --icon docs/app_icon.ico dashboard_app.py`.
+
+### 📲 Telefon
+
+Panelde **📲 Telefondan aç** düğmesiyle QR kodu okutun (veya gösterilen adresi telefon tarayıcısına yazın). Tarayıcı menüsünden **Ana ekrana ekle** ile simge oluşur; uygulama gibi tam ekran açılır. Ayrı bir APK kurulumu gerekmez.
+
 Panel OpenCode CLI'yı otomatik bulur:
 
 1. `OPENCODE_CLI` ortam değişkeni

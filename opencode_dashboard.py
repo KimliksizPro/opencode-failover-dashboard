@@ -1,5 +1,6 @@
 import os
 import re
+import io
 import json
 import sys
 import time
@@ -25,7 +26,11 @@ def esc(value):
 PORT = 8089
 # Guvenli varsayilan: sadece bu bilgisayar. Telefon/LAN erisimi icin --lan.
 HOST = os.environ.get("DASHBOARD_HOST", "").strip() or ("0.0.0.0" if "--lan" in sys.argv else "127.0.0.1")
-STATE_FILE = "test_state.json"
+# EXE (PyInstaller) tek dosya olarak temp dizine acilir; durum dosyasi exe'nin
+# yaninda kalsin ki kullanici ayarlari her seferinde sifirlanmasin.
+APP_DIR = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+           else os.path.dirname(os.path.abspath(__file__)))
+STATE_FILE = os.path.join(APP_DIR, "test_state.json")
 def _find_cli():
     # Sirali arama: OPENCODE_CLI env > OpenCode masaustu kurulumu > PATH.
     env = os.environ.get("OPENCODE_CLI", "").strip()
@@ -82,6 +87,8 @@ MODEL_SCORE_NOTE = ("Puanlar kodlama/vibecoding odakli tahmini kalite puanidir "
 # Arayuz dilleri (TR varsayilan). Yeni metin eklerken iki dile de yaz.
 # --------------------------------------------------------------------------
 TELEGRAM_URL = "https://t.me/yeb_dbm"
+# Panel simgesi (PWA/telefon). EXE tek dosya oldugu icin icine gomulu.
+APP_ICON_PNG_B64 = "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"
 LANGS = ("tr", "en")
 
 I18N = {
@@ -122,6 +129,11 @@ I18N = {
         "close": "Kapat",
         "theme_light": "Açık tema",
         "theme_dark": "Koyu tema",
+        "phone_open": "Telefondan aç",
+        "phone_title": "Telefondan aç",
+        "phone_hint": "QR kodu telefondan okutun veya adresi tarayıcıya yazın. Tarayıcı menüsünden 'Ana ekrana ekle' ile uygulama gibi açılır.",
+        "copy": "Kopyala",
+        "copied": "Kopyalandı",
         "timeline_empty": "Geçiş kaydı yok",
         "order_title": "🎯 Model Sıralaması (sürükle-bırak)",
         "order_badge": "Tercih sırası",
@@ -208,6 +220,11 @@ I18N = {
         "close": "Close",
         "theme_light": "Light theme",
         "theme_dark": "Dark theme",
+        "phone_open": "Open on phone",
+        "phone_title": "Open on phone",
+        "phone_hint": "Scan the QR code with your phone or type the address in its browser. Use 'Add to Home screen' in the browser menu to open it like an app.",
+        "copy": "Copy",
+        "copied": "Copied",
         "timeline_empty": "No switch recorded",
         "order_title": "🎯 Model Priority (drag & drop)",
         "order_badge": "Preference order",
@@ -444,6 +461,39 @@ def provider_label(pid):
             pass
         _PROVIDER_LABELS_AT = time.time()
     return _PROVIDER_LABELS.get(pid, pid)
+
+
+def lan_ip():
+    """Telefonun paneli acacagi yerel ag adresi (disari veri gondermez)."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))  # UDP connect: paket gondermez, sadece yerel arayuzu secer
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return "127.0.0.1"
+
+
+def lan_url():
+    return f"http://{lan_ip()}:{PORT}"
+
+
+def qr_png(url):
+    """QR kodu yerelde uretir; segno yoksa None (buton gizlenir)."""
+    try:
+        import segno
+    except Exception:
+        return None
+    try:
+        buf = io.BytesIO()
+        segno.make(url, error="m").save(buf, kind="png", scale=5, border=2)
+        return buf.getvalue()
+    except Exception:
+        return None
 
 
 def now_ms():
@@ -1954,6 +2004,10 @@ tr:hover{background:var(--hover)}
 .mobile-tabs{display:none;gap:6px;margin-bottom:12px}
 .mobile-tabs button{flex:1;background:var(--ghost);border:1px solid var(--border);color:var(--muted);border-radius:999px;padding:9px 6px;font-size:12px;cursor:pointer}
 .mobile-tabs button.on{background:#164e63;color:#67e8f9;border-color:#0e7490}
+.modal{display:none;position:fixed;inset:0;z-index:100;background:rgba(2,6,23,.72);align-items:center;justify-content:center;padding:18px}
+.modal-box{background:linear-gradient(180deg,var(--card1),var(--card2));border:1px solid var(--border);border-radius:18px;padding:20px;max-width:360px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(2,6,23,.6)}
+.modal-box img{width:200px;height:200px;background:#fff;border-radius:12px;padding:8px}
+.modal-box code{display:block;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:9px;margin:12px 0;font-size:12px;color:var(--text);word-break:break-all}
 #toast{position:fixed;right:18px;bottom:18px;z-index:99;max-width:min(380px,calc(100vw - 36px));
   background:linear-gradient(180deg,#0f2942,#0b1729);border:1px solid #155e75;border-radius:14px;
   padding:12px 44px 12px 14px;color:#e2e8f0;font-size:12px;box-shadow:0 18px 40px rgba(2,6,23,.6);
@@ -2029,6 +2083,20 @@ function showToast(text){
 function setTab(name){
   document.querySelectorAll('[data-tab-btn]').forEach(b=>b.classList.toggle('on',b.dataset.tabBtn===name));
   document.querySelectorAll('.mobile-section').forEach(s=>s.classList.toggle('active',s.dataset.tab===name));
+}
+function openPhone(){
+  const m=document.getElementById('phoneModal');
+  if(m)m.style.display='flex';
+}
+function closePhone(){
+  const m=document.getElementById('phoneModal');
+  if(m)m.style.display='none';
+}
+function copyPhoneUrl(btn){
+  const u=document.getElementById('phoneUrl')?.textContent||'';
+  const done=()=>{const old=btn.textContent;btn.textContent=T.copied;setTimeout(()=>btn.textContent=old,1500);};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u).then(done).catch(()=>done());
+  else done();
 }
 function markStale(){
   if(stale)return; stale=true;
@@ -2402,13 +2470,18 @@ def render(lang="tr"):
 
     note_text = localize_note(note, lang) or tr(lang, "idle_note")
     last_switch = esc((failovers[-1].get("time") if failovers else "") or tr(lang, "no_switch"))
+    qr_ok = qr_png(lan_url()) is not None
+    phone_btn = (f'<button class="btn ghost" onclick="openPhone()">📲 {tr(lang, "phone_open")}</button>'
+                 if qr_ok else "")
     lang_btn = "green" if lang == "tr" else "ghost"
     lang_btn_en = "green" if lang == "en" else "ghost"
     js_strings = {k: tr(lang, k) for k in ("stale_title", "stale_desc", "stale_close",
-                                           "last_op", "order_saved", "order_default", "close")}
+                                           "last_op", "order_saved", "order_default", "close", "copied")}
 
     html = f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#0e7490">
+    <link rel="manifest" href="/manifest.webmanifest">
     <title>{tr(lang, "title")}</title>{CSS}</head>
     <body>
     <div style="max-width:1150px;margin:0 auto">
@@ -2428,6 +2501,7 @@ def render(lang="tr"):
             <button class="btn {'ghost' if watching else 'green'}" onclick="toggleWatch()">{watch_btn}</button>
             <button class="btn" onclick="nextModel()">{tr(lang, "next_model")}</button>
             <button class="btn red" onclick="stopTest()">{tr(lang, "stop")}</button>
+            {phone_btn}
           </div>
         </div>
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border2);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap">
@@ -2473,6 +2547,18 @@ def render(lang="tr"):
       </div>
       <div style="text-align:center;margin:14px 0 6px">
         <a class="btn ghost" href="{TELEGRAM_URL}" target="_blank" rel="noopener">{tr(lang, "telegram")}</a>
+      </div>
+    </div>
+    <div id="phoneModal" class="modal" onclick="if(event.target===this)closePhone()">
+      <div class="modal-box">
+        <h2 class="t-accent" style="font-size:18px;margin:0 0 8px">{tr(lang, "phone_title")}</h2>
+        <div class="dim" style="margin-bottom:12px">{tr(lang, "phone_hint")}</div>
+        <img src="/qr.png" alt="QR">
+        <code id="phoneUrl">{esc(lan_url())}</code>
+        <div style="display:flex;gap:8px;justify-content:center">
+          <button class="btn sm" onclick="copyPhoneUrl(this)">{tr(lang, "copy")}</button>
+          <button class="btn sm ghost" onclick="closePhone()">{tr(lang, "close")}</button>
+        </div>
       </div>
     </div>
     <div id="toast"><button onclick="closeToast()" aria-label="{esc(tr(lang, 'close'))}">✕</button></div>
@@ -2542,6 +2628,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         lang = (qs.get("lang", ["tr"])[0] or "tr").lower()
         if lang not in LANGS:
             lang = "tr"
+        if route == "/icon.png":
+            data = base64.b64decode(APP_ICON_PNG_B64)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if route == "/manifest.webmanifest":
+            data = json.dumps({
+                "name": "OpenCode Model Dashboard",
+                "short_name": "OpenCode",
+                "start_url": "/",
+                "display": "standalone",
+                "background_color": "#020617",
+                "theme_color": "#0e7490",
+                "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}],
+            }, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if route == "/qr.png":
+            data = qr_png(lan_url())
+            if not data:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if route == "/api/modelorder":
             with state_lock:
                 return self._json({"ok": True, "order": list(state.get("model_order", []))})
@@ -2603,7 +2724,7 @@ def port_busy():
 def log_crash():
     import traceback
     try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "opencode_dashboard.log")
+        path = os.path.join(APP_DIR, "opencode_dashboard.log")
         with open(path, "a", encoding="utf-8") as f:
             f.write("\n--- %s ---\n" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
             traceback.print_exc(file=f)
@@ -2611,7 +2732,7 @@ def log_crash():
         pass
 
 
-if __name__ == "__main__":
+def main():
     try:
         load_state()
         if port_busy():
@@ -2634,3 +2755,7 @@ if __name__ == "__main__":
     except Exception:
         log_crash()
         raise
+
+
+if __name__ == "__main__":
+    main()

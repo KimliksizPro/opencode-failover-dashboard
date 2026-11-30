@@ -21,6 +21,9 @@ docker-compose.yml
 
 # --- python / arac ciktilari ---
 __pycache__/
+build/
+*.spec
+icon_b64.txt
 *.py[cod]
 .venv/
 venv/

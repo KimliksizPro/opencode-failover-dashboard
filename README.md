@@ -72,6 +72,21 @@ could be ported, but that is not supported out of the box.
 
 4. Open <http://localhost:8089>.
 
+### 🖱️ One-click Windows (EXE)
+
+Download `dist/OpenCode Dashboard.exe` and **double-click it**. No Python,
+terminal, or dependencies are needed: it opens the browser itself and LAN
+access is already enabled. Its state file lives next to the EXE.
+
+To rebuild from source: `python -m PyInstaller --onefile --noconsole --name "OpenCode Dashboard" --icon docs/app_icon.ico dashboard_app.py`.
+
+### 📲 Phone
+
+Tap **📲 Open on phone** in the dashboard and scan the QR code (or type the
+shown address in the phone browser). Use **Add to Home screen** in the browser
+menu to get an icon that opens fullscreen like an app. No separate APK install
+is needed.
+
 The dashboard finds the OpenCode CLI automatically:
 
 1. `OPENCODE_CLI` environment variable
